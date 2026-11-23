@@ -76,7 +76,7 @@ public final class FileCrypto {
     }
 
     public static byte[] decrypt(Context ctx, byte[] data, String aad) throws IOException {
-        if (!hasMagic(data)) return data; // object written before encryption existed: returned as-is
+        if (!isEncrypted(data)) return data; // object written before encryption existed: returned as-is
         try {
             Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
             c.init(Cipher.DECRYPT_MODE, key(ctx),
@@ -101,7 +101,10 @@ public final class FileCrypto {
         for (File f : files) if (f.lastModified() < cutoff) f.delete();
     }
 
-    private static boolean hasMagic(byte[] d) {
+    /**
+     * True when the bytes are an EOF1 ciphertext produced by this class.
+     */
+    public static boolean isEncrypted(byte[] d) {
         if (d == null || d.length < MAGIC.length + IV_LEN + 16) return false;
         for (int i = 0; i < MAGIC.length; i++) if (d[i] != MAGIC[i]) return false;
         return true;

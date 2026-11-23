@@ -193,10 +193,14 @@ public class EntryDetailActivity extends AppCompatActivity {
                 // doesn't include file_data) — fetch bytes only when we actually render it.
                 new Thread(() -> {
                     Receipt full = receiptDao.findById(r.getId());
-                    if (full != null && full.getFileData() != null) {
-                        Bitmap bmp = BitmapFactory.decodeByteArray(full.getFileData(), 0, full.getFileData().length);
-                        if (bmp != null) runOnUiThread(() -> iv.setImageBitmap(bmp));
-                    }
+                    Bitmap bmp = null;
+                    if (full != null && full.getFileData() != null)
+                        bmp = BitmapFactory.decodeByteArray(full.getFileData(), 0, full.getFileData().length);
+                    final Bitmap shown = bmp;
+                    runOnUiThread(() -> {
+                        if (shown != null) iv.setImageBitmap(shown);
+                        else iv.setImageResource(android.R.drawable.ic_popup_sync); // load failed: tap to open the preview and retry
+                    });
                 }).start();
             } else {
                 TextView tv = new TextView(this);

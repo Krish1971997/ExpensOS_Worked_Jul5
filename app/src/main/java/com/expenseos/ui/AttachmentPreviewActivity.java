@@ -82,12 +82,20 @@ public class AttachmentPreviewActivity extends AppCompatActivity {
                 receipt.setFileData(new ReceiptDao(this).loadFileData(receipt));
                 runOnUiThread(this::showContent);
             } catch (Exception e) {
-                runOnUiThread(() -> {
-                    Toast.makeText(this, e.getMessage(), Toast.LENGTH_LONG).show();
-                    finish();
-                });
+                runOnUiThread(() -> showLoadError(e.getMessage()));
             }
         }).start();
+    }
+
+    private void showLoadError(String message) {
+        if (isFinishing() || isDestroyed()) return;
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("Couldn't load attachment")
+                .setMessage(message + "\n\nCheck your internet connection and try again.")
+                .setCancelable(false)
+                .setPositiveButton("Retry", (d, w) -> loadBytes())
+                .setNegativeButton("Close", (d, w) -> finish())
+                .show();
     }
 
     private void showContent() {

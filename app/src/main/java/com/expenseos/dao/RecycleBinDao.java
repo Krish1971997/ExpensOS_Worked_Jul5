@@ -336,7 +336,9 @@ public class RecycleBinDao {
         if (o.isNull("file_data")) return 0;
         byte[] data = Base64.decode(o.getString("file_data"), Base64.NO_WRAP);
         String path = SupabaseStorage.pathFor(txnId, receiptId);
-        SupabaseStorage.upload(ctx, path, "application/octet-stream", FileCrypto.encrypt(ctx, data, path));
+        // Rows saved by the new code are already ciphertext; only legacy plaintext needs encrypting
+        byte[] enc = FileCrypto.isEncrypted(data) ? data : FileCrypto.encrypt(ctx, data, path);
+        SupabaseStorage.upload(ctx, path, "application/octet-stream", enc);
         o.remove("file_data");
         o.put("storage_path", path);
         return 1;

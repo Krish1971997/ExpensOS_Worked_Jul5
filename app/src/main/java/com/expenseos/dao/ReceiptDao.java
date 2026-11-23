@@ -44,29 +44,48 @@ public class ReceiptDao {
         auditDao = new AuditLogDao(ctx);
     }
 
-    /**
-     * The only place that uploads: always encrypts first, so Supabase never sees plaintext.
-     */
-    private void putEncrypted(String path, byte[] plain) throws IOException {
-        SupabaseStorage.upload(ctx, path, "application/octet-stream", FileCrypto.encrypt(ctx, plain, path));
+    private byte[] putEncrypted(String path, byte[] plain) throws IOException {
+        byte[] enc = FileCrypto.encrypt(ctx, plain, path);
+        SupabaseStorage.upload(ctx, path, "application/octet-stream", enc);
+        return enc;
     }
 
-    /** Uploads to the cloud first; the row is only saved once that succeeded. */
+    /**
+     * Keeps the just-uploaded ciphertext in the local cache so the first preview needs no download.
+     */
+    private void cacheCiphertext(long id, byte[] enc) {
+        try {
+            File f = new File(ctx.getCacheDir(), "receipt_cache/" + id);
+            f.getParentFile().mkdirs();
+            try (FileOutputStream out = new FileOutputStream(f)) {
+                out.write(enc);
+            }
+            trimCache();
+        } catch (IOException ignored) {
+        }
+    }
+
+    /**
+     * Saves the attachment locally (already encrypted). No network needed: the upload is done later
+     * by {@link com.expenseos.cloud.AttachmentSyncWorker}, which sets storage_path.
+     */
     public void insert(Receipt r) throws IOException {
         long id = helper.getNextId("transaction_receipts");
         String path = SupabaseStorage.pathFor(r.getTransactionId(), id);
-        putEncrypted(path, r.getFileData()); // encrypt, then upload; the row is saved only after this succeeds
+        // Encrypt first, so even the local copy is ciphertext; the upload happens later (AttachmentSyncWorker)
+        byte[] enc = FileCrypto.encrypt(ctx, r.getFileData(), path);
 
         ContentValues cv = new ContentValues();
         cv.put("id", id);
         cv.put("transaction_id", r.getTransactionId());
         cv.put("file_name", r.getFileName());
         cv.put("file_type", r.getFileType());
+        cv.put("file_data", enc);
         cv.put("file_size", r.getFileSize());
-        cv.put("storage_path", path);
+        // storage_path stays NULL until the file is uploaded ("pending")
         cv.put("uploaded_at", LocalDateTime.now().format(TS_FMT));
         db.insert("transaction_receipts", null, cv);
-        Log.i(TAG, "File uploaded to cloud: " + path);
+        cacheCiphertext(id, enc); // preview works at once; the cache is evictable
         auditDao.logReceiptUpload(r.getTransactionId(), "user", r.getFileName());
     }
 
@@ -131,7 +150,12 @@ public class ReceiptDao {
      * The cache file holds ciphertext exactly as downloaded.
      */
     public byte[] loadFileData(Receipt r) throws IOException {
-        if (r.getStoragePath() == null) return migrateOne(r); // old un-migrated row
+        if (r.getStoragePath() == null) {
+            // Not uploaded yet: the (encrypted) bytes are still stored locally, so no network is needed
+            byte[] local = readLocalBlob(r.getId());
+            if (local == null) throw new IOException("Attachment data missing locally");
+            return FileCrypto.decrypt(ctx, local, SupabaseStorage.pathFor(r.getTransactionId(), r.getId()));
+        }
         File f = new File(ctx.getCacheDir(), "receipt_cache/" + r.getId());
         byte[] enc;
         if (f.exists()) {
@@ -204,22 +228,31 @@ public class ReceiptDao {
         }
     }
 
-    private byte[] migrateOne(Receipt r) throws IOException {
-        byte[] data = null;
+    private byte[] readLocalBlob(int id) {
         try (Cursor c = rawQueryBigBlobWindow("SELECT file_data FROM transaction_receipts WHERE id=?",
-                new String[]{String.valueOf(r.getId())})) {
-            if (c.moveToFirst()) data = c.getBlob(0);
+                new String[]{String.valueOf(id)})) {
+            return c.moveToFirst() ? c.getBlob(0) : null;
         }
+    }
+
+    /**
+     * Uploads one pending row, then drops the local copy.
+     */
+    private void migrateOne(Receipt r) throws IOException {
+        byte[] data = readLocalBlob(r.getId());
         if (data == null) throw new IOException("Attachment data missing locally");
         String path = SupabaseStorage.pathFor(r.getTransactionId(), r.getId());
-        putEncrypted(path, data);
+        // Rows saved by the new code are already ciphertext; legacy plaintext rows are encrypted now
+        byte[] enc = FileCrypto.isEncrypted(data) ? data : FileCrypto.encrypt(ctx, data, path);
+        SupabaseStorage.upload(ctx, path, "application/octet-stream", enc);
+
         ContentValues cv = new ContentValues();
         cv.put("storage_path", path);
-        cv.putNull("file_data");
+        cv.putNull("file_data"); // local copy removed: the cloud copy is the source from now on
         cv.put("updated_at", LocalDateTime.now().format(TS_FMT)); // so the next cloud sync pushes the new storage_path
         db.update("transaction_receipts", cv, "id = ?", new String[]{String.valueOf(r.getId())});
+        cacheCiphertext(r.getId(), enc); // keeps the preview instant until the cache is trimmed
         r.setStoragePath(path);
-        return data;
     }
 
     /**

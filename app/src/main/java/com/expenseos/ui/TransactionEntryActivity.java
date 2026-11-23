@@ -242,10 +242,10 @@ public class TransactionEntryActivity extends AppCompatActivity {
         btnMic.setOnClickListener(v -> startVoiceInput());
         btnAttach.setOnClickListener(v -> {
             hideKeyboard();
-            if (com.expenseos.cloud.SupabaseStorage.isSignedIn(this)
-                    && com.expenseos.cloud.FileCrypto.isReady(this)) pickAttachment();
-            else Toast.makeText(this, "Attachments need Supabase Storage settings and the cloud passphrase. Set both under Config first.",
-                    Toast.LENGTH_LONG).show();
+            if (com.expenseos.cloud.FileCrypto.isReady(this)) pickAttachment();
+            else
+                Toast.makeText(this, "Set the cloud passphrase under Config first. Attachments are encrypted before they are stored.",
+                        Toast.LENGTH_LONG).show();
         });
 
         btnCalculator = findViewById(R.id.btnCalc);
@@ -713,7 +713,8 @@ public class TransactionEntryActivity extends AppCompatActivity {
     // Existing (already-saved) receipts in edit mode — remove deletes them
     // from the DB immediately rather than just clearing an in-memory list.
     private void addExistingReceiptRow(Receipt r) {
-        LinearLayout row = buildAttachmentRow("📎 " + r.getFileName() + " (" + r.getFileSizeDisplay() + ")", null);
+        LinearLayout row = buildAttachmentRow("📎 " + r.getFileName() + " (" + r.getFileSizeDisplay() + ")"
+                + (r.getStoragePath() == null ? " ⏳" : ""), null);
         View removeBtn = row.getChildAt(1);
         removeBtn.setOnClickListener(v -> new AlertDialog.Builder(this)
                 .setTitle("Delete attachment?")
@@ -873,49 +874,56 @@ public class TransactionEntryActivity extends AppCompatActivity {
             t.setId(txnId);
             txnDao.update(editingOriginal, t);
             txnDao.saveCustomValues(txnId, customValues);
-            saveAttachments(txnId);
-            Toast.makeText(this, "Updated!", Toast.LENGTH_SHORT).show();
-            finish();
+            // Edit mode: on upload failure stay on this screen so Save can be pressed again
+            saveAttachments(txnId, true, () -> {
+                Toast.makeText(this, "Updated!", Toast.LENGTH_SHORT).show();
+                finish();
+            });
         } else {
             long newId = txnDao.insert(t);
             if (newId == -1) {
                 Toast.makeText(this, "Save failed", Toast.LENGTH_SHORT).show();
                 return;
             }
-            saveAttachments((int) newId);
-            Toast.makeText(this, "Saved!", Toast.LENGTH_SHORT).show();
-            if (addNew) resetFormForNewEntry();
-            else finish();
+            // The entry is already saved; if an upload fails the user is told and can attach the file again from the entry
+            saveAttachments((int) newId, false, () -> {
+                Toast.makeText(this, "Saved!", Toast.LENGTH_SHORT).show();
+                if (addNew) resetFormForNewEntry();
+                else finish();
+            });
         }
     }
 
-    private void saveAttachments(int forTxnId) {
-        if (pendingAttachments.isEmpty()) return;
+    private void saveAttachments(int forTxnId, boolean stayOnFailure, Runnable onDone) {
+        if (pendingAttachments.isEmpty()) {
+            onDone.run();
+            return;
+        }
         final List<PendingAttachment> batch = new ArrayList<>(pendingAttachments);
-        pendingAttachments.clear();
-        final android.content.Context app = getApplicationContext();
-        new Thread(() -> {
-            ReceiptDao dao = new ReceiptDao(app);
-            int failed = 0;
-            for (PendingAttachment pa : batch) {
-                try {
-                    Receipt r = new Receipt();
-                    r.setTransactionId(forTxnId);
-                    r.setFileName(pa.name);
-                    r.setFileType(pa.mimeType);
-                    r.setFileData(pa.bytes);
-                    r.setFileSize(pa.bytes != null ? pa.bytes.length : 0);
-                    dao.insert(r);
-                } catch (Exception e) {
-                    failed++;
-                }
+        List<Receipt> receipts = new ArrayList<>();
+        for (PendingAttachment pa : batch) {
+            Receipt r = new Receipt();
+            r.setTransactionId(forTxnId);
+            r.setFileName(pa.name);
+            r.setFileType(pa.mimeType);
+            r.setFileData(pa.bytes);
+            r.setFileSize(pa.bytes != null ? pa.bytes.length : 0);
+            receipts.add(r);
+        }
+        com.expenseos.cloud.AttachmentUploader.upload(this, receipts, (failed, error) -> {
+            List<PendingAttachment> uploaded = new ArrayList<>(batch);
+            for (int i : failed) uploaded.remove(batch.get(i));
+            pendingAttachments.removeAll(uploaded); // successful ones are done; failed ones stay pending
+            if (failed.isEmpty()) {
+                onDone.run();
+                return;
             }
-            final int f = failed;
-            if (f > 0)
-                new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->
-                        Toast.makeText(app, f + " attachment(s) failed to upload. Check your internet connection and Supabase settings.",
-                                Toast.LENGTH_LONG).show());
-        }).start();
+            Toast.makeText(this, failed.size() + " attachment(s) could not be saved: " + error, Toast.LENGTH_LONG).show();
+            if (!stayOnFailure) {
+                pendingAttachments.removeAll(batch);
+                onDone.run();
+            }
+        });
     }
 
     private void resetFormForNewEntry() {

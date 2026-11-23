@@ -44,14 +44,8 @@ public final class CloudWarmup {
                 } catch (Exception e) {
                     Log.w("CloudWarmup", "Supabase: " + e.getMessage());
                 }
-                // 4) leftover local blobs -> encrypted upload, then the local copy is nulled
-                if (FileCrypto.isReady(app)) {
-                    try {
-                        AttachmentMigration.runAll(app);
-                    } catch (Exception e) {
-                        Log.w("CloudWarmup", "migrate: " + e.getMessage());
-                    }
-                }
+                // Pending / legacy attachments are uploaded by WorkManager once a network is available
+                AttachmentSyncWorker.kick(app);
             }
         }, "cloud-warmup");
         t.setPriority(Thread.MIN_PRIORITY);
