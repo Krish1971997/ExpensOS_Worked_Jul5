@@ -36,9 +36,12 @@ public class AttachmentSyncWorker extends Worker {
         try {
             ReceiptDao dao = new ReceiptDao(ctx);
             dao.migrateLocalBlobsToCloud();
-            new RecycleBinDao(ctx).migrateAttachmentsToCloud();
-            // Anything left (network dropped mid-way, server error) is retried with exponential backoff
-            return dao.countPendingLocalBlobs() > 0 ? Result.retry() : Result.success();
+            RecycleBinDao binDao = new RecycleBinDao(ctx);
+            binDao.migrateAttachmentsToCloud();
+            int queued = StorageQueue.drain(ctx);
+            // Retry local uploads, legacy bin blobs and queued moves/deletes.
+            return (dao.countPendingLocalBlobs() > 0 || binDao.countPendingAttachmentMigrations() > 0 || queued > 0)
+                    ? Result.retry() : Result.success();
         } catch (Exception e) {
             return Result.retry();
         }

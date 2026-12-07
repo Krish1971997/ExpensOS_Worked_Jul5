@@ -27,8 +27,10 @@ public final class AttachmentMigration {
 
         ReceiptDao receiptDao = new ReceiptDao(ctx);
         int receipts = receiptDao.migrateLocalBlobsToCloud();
-        int bin = new RecycleBinDao(ctx).migrateAttachmentsToCloud();
+        RecycleBinDao binDao = new RecycleBinDao(ctx);
+        int bin = binDao.migrateAttachmentsToCloud();
         int pending = receiptDao.countPendingLocalBlobs();
+        int binPending = binDao.countPendingAttachmentMigrations();
 
         if (receipts + bin > 0) {
             try {
@@ -37,7 +39,14 @@ public final class AttachmentMigration {
             } catch (Exception ignored) {
             }
         }
-        return "Moved " + receipts + " attachment(s) and " + bin + " recycle bin attachment(s). Still pending: "
-                + pending + ". Now run a full sync (no from-date).";
+        String result = "Moved " + receipts + " attachment(s) and " + bin
+                + " recycle bin attachment(s). Still pending: " + pending
+                + " attachment(s), " + binPending + " recycle bin attachment(s).";
+        if (binPending > 0) {
+            result += " Check Logcat (tag RecycleBinDao) for each failed bin upload; retry after fixing that error.";
+        } else {
+            result += " Now run a full sync (no from-date).";
+        }
+        return result;
     }
 }

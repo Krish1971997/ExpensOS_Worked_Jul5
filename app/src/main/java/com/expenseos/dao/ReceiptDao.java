@@ -163,7 +163,7 @@ public class ReceiptDao {
                 enc = SupabaseStorage.readAll(in);
             }
         } else {
-            enc = SupabaseStorage.download(ctx, r.getStoragePath());
+            enc = downloadWithFallback(r.getStoragePath());
             f.getParentFile().mkdirs();
             try (FileOutputStream out = new FileOutputStream(f)) {
                 out.write(enc); // the cache holds ciphertext only
@@ -171,10 +171,21 @@ public class ReceiptDao {
             trimCache();
         }
         try {
-            return FileCrypto.decrypt(ctx, enc, r.getStoragePath());
+            // Encryption AAD remains stable even while the object moves between folders.
+            return FileCrypto.decrypt(ctx, enc, SupabaseStorage.pathFor(r.getTransactionId(), r.getId()));
         } catch (IOException e) {
             f.delete(); // drop a possibly corrupted cache entry
             throw e;
+        }
+    }
+
+    private byte[] downloadWithFallback(String path) throws IOException {
+        try {
+            return SupabaseStorage.download(ctx, path);
+        } catch (SupabaseStorage.HttpFail e) {
+            String alt = SupabaseStorage.altPath(path);
+            if (alt == null || (e.code != 400 && e.code != 404)) throw e;
+            return SupabaseStorage.download(ctx, alt);
         }
     }
 
@@ -290,7 +301,13 @@ public class ReceiptDao {
                             ? android.util.Base64.encodeToString(blob, android.util.Base64.NO_WRAP)
                             : org.json.JSONObject.NULL);
                     row.put("file_size", c.getInt(4));
-                    row.put("storage_path", c.isNull(6) ? org.json.JSONObject.NULL : c.getString(6));
+                    String sp = c.isNull(6) ? null : c.getString(6);
+                    if (sp != null && sp.startsWith("receipts/")) {
+                        String binPath = "recycle/" + sp;
+                        com.expenseos.cloud.StorageQueue.move(ctx, sp, binPath);
+                        sp = binPath;
+                    }
+                    row.put("storage_path", sp == null ? org.json.JSONObject.NULL : sp);
                 } catch (org.json.JSONException ignored) {
                 }
                 new RecycleBinDao(ctx).put("transaction_receipts", id, receiptBookId, row);

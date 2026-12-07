@@ -10,6 +10,7 @@ import android.util.Base64;
 
 import com.expenseos.cloud.FileCrypto;
 import com.expenseos.cloud.SupabaseStorage;
+import com.expenseos.cloud.StorageQueue;
 import com.expenseos.db.LocalDB;
 
 import org.json.JSONArray;
@@ -100,6 +101,7 @@ public class RecycleBinDao {
         if (itemSummary == null || recordJsonStr == null) return false;
 
         db.beginTransaction();
+        List<String[]> moves = new ArrayList<>();
         try {
             JSONObject obj = new JSONObject(recordJsonStr);
 
@@ -124,6 +126,8 @@ public class RecycleBinDao {
                 String key = keys.next();
                 Object val = obj.get(key);
                 if (val == JSONObject.NULL) cv.putNull(key);
+                else if ("storage_path".equals(key) && val instanceof String)
+                    cv.put(key, restoreStoragePath((String) val, moves));
                 else if ("file_data".equals(key) && val instanceof String)
                     cv.put(key, Base64.decode((String) val, Base64.NO_WRAP));
                 else if (val instanceof Integer) cv.put(key, (Integer) val);
@@ -147,7 +151,8 @@ public class RecycleBinDao {
                     rCv.put("file_name", rObj.optString("file_name"));
                     rCv.put("file_type", rObj.optString("file_type"));
                     rCv.put("file_size", rObj.optInt("file_size"));
-                    if (!rObj.isNull("storage_path")) rCv.put("storage_path", rObj.getString("storage_path"));
+                    if (!rObj.isNull("storage_path"))
+                        rCv.put("storage_path", restoreStoragePath(rObj.getString("storage_path"), moves));
                     if (!rObj.isNull("file_data"))
                         rCv.put("file_data", Base64.decode(rObj.getString("file_data"), Base64.NO_WRAP));
                     db.insertWithOnConflict("transaction_receipts", null, rCv, SQLiteDatabase.CONFLICT_REPLACE);
@@ -222,6 +227,7 @@ public class RecycleBinDao {
 
             db.delete("recycle_bin", "id=?", new String[]{String.valueOf(binId)});
             db.setTransactionSuccessful();
+            for (String[] move : moves) StorageQueue.move(ctx, move[0], move[1]);
             return true;
         } catch (Exception e) {
             return false;
@@ -249,17 +255,13 @@ public class RecycleBinDao {
         } catch (Exception ignored) {
         }
         db.delete("recycle_bin", "id=?", new String[]{String.valueOf(binId)});
-        if (paths.isEmpty()) return;
-        final List<String> toDelete = new ArrayList<>(paths);
-        new Thread(() -> {
-            for (String p : toDelete) {
-                try {
-                    SupabaseStorage.delete(ctx, p);
-                } catch (Exception e) {
-                    android.util.Log.w("RecycleBinDao", "Cloud delete failed: " + p + " " + e.getMessage());
-                }
-            }
-        }).start();
+        // Delete both possible keys: an earlier queued move may not have run yet.
+        for (String path : paths) {
+            StorageQueue.delete(ctx, path);
+            String alt = SupabaseStorage.altPath(path);
+            if (alt != null) StorageQueue.delete(ctx, alt);
+            clearReceiptCache(path);
+        }
     }
 
     // ── One-time migration: embedded base64 blobs -> encrypted Supabase objects ──
@@ -289,6 +291,15 @@ public class RecycleBinDao {
             }
         }
         return moved;
+    }
+
+    /** Number of legacy bin snapshots still carrying embedded attachment bytes. */
+    public int countPendingAttachmentMigrations() {
+        String sql = "SELECT COUNT(*) FROM recycle_bin WHERE "
+                + "(table_name='transaction_receipts' AND json_extract(record_json,'$.file_data') IS NOT NULL) "
+                + "OR (table_name='transactions' AND EXISTS (SELECT 1 FROM json_each(record_json,'$.receipts_data') j "
+                + "WHERE json_extract(j.value,'$.file_data') IS NOT NULL))";
+        try (Cursor c = db.rawQuery(sql, null)) { return c.moveToFirst() ? c.getInt(0) : 0; }
     }
 
     private int migrateBinRow(int binId) throws Exception {
@@ -335,13 +346,33 @@ public class RecycleBinDao {
     private int moveBlob(JSONObject o, int txnId, int receiptId) throws Exception {
         if (o.isNull("file_data")) return 0;
         byte[] data = Base64.decode(o.getString("file_data"), Base64.NO_WRAP);
-        String path = SupabaseStorage.pathFor(txnId, receiptId);
-        // Rows saved by the new code are already ciphertext; only legacy plaintext needs encrypting
-        byte[] enc = FileCrypto.isEncrypted(data) ? data : FileCrypto.encrypt(ctx, data, path);
+        String aad = SupabaseStorage.pathFor(txnId, receiptId);
+        String path = "recycle/" + aad;
+        // Encryption context stays canonical even though bin objects use the recycle/ namespace.
+        byte[] enc = FileCrypto.isEncrypted(data) ? data : FileCrypto.encrypt(ctx, data, aad);
         SupabaseStorage.upload(ctx, path, "application/octet-stream", enc);
         o.remove("file_data");
         o.put("storage_path", path);
         return 1;
+    }
+
+    /** Restored cloud objects return to the active receipts namespace. */
+    private String restoreStoragePath(String path, List<String[]> moves) {
+        if (path != null && path.startsWith("recycle/")) {
+            String active = path.substring("recycle/".length());
+            moves.add(new String[]{path, active});
+            return active;
+        }
+        return path;
+    }
+
+    private void clearReceiptCache(String path) {
+        if (path == null) return;
+        String[] parts = path.replaceFirst("^(recycle/)?receipts/", "").split("/");
+        if (parts.length == 2) {
+            try { new java.io.File(ctx.getCacheDir(), "receipt_cache/" + Integer.parseInt(parts[1])).delete(); }
+            catch (NumberFormatException ignored) { }
+        }
     }
 
     private static class RecycledItemSummary {

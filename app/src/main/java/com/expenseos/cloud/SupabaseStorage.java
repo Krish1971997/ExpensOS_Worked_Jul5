@@ -57,6 +57,40 @@ public final class SupabaseStorage {
         return "receipts/" + txnId + "/" + receiptId;
     }
 
+    /** Returns the corresponding object key in the other storage namespace. */
+    public static String altPath(String path) {
+        if (path == null) return null;
+        if (path.startsWith("receipts/")) return "recycle/" + path;
+        if (path.startsWith("recycle/")) return path.substring("recycle/".length());
+        return null;
+    }
+
+    /** Moves an object inside the configured bucket. Missing source is treated as already moved/deleted. */
+    public static void move(Context ctx, String from, String to) throws IOException {
+        final byte[] body;
+        try {
+            body = new JSONObject().put("bucketId", bucket(ctx)).put("sourceKey", from)
+                    .put("destinationKey", to).toString().getBytes("UTF-8");
+        } catch (JSONException e) {
+            throw new IOException(e);
+        }
+        HttpURLConnection c = open(ctx, "/storage/v1/object/move", "POST", token(ctx));
+        c.setRequestProperty("Content-Type", "application/json");
+        c.setDoOutput(true);
+        try (OutputStream os = c.getOutputStream()) { os.write(body); }
+        int code = c.getResponseCode();
+        String err = code / 100 == 2 ? "" : new String(readAll(c.getErrorStream()), "UTF-8");
+        c.disconnect();
+        if (code / 100 == 2) return;
+        String low = err.toLowerCase(java.util.Locale.ROOT);
+        if (code == 404 || low.contains("not_found") || low.contains("not found")) return;
+        if (code == 409 || low.contains("already exists") || low.contains("duplicate")) {
+            delete(ctx, from);
+            return;
+        }
+        throw new HttpFail(code, err);
+    }
+
     /** True when URL + key + email + password are all saved in Config. */
     public static boolean isSignedIn(Context ctx) {
         return AppConfig.get(ctx).isSupabaseConfigured();

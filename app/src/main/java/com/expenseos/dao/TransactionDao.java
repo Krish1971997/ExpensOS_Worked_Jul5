@@ -178,7 +178,13 @@ public class TransactionDao {
                             byte[] blob = rc.getBlob(3);
                             rObj.put("file_data", blob != null ? android.util.Base64.encodeToString(blob, android.util.Base64.NO_WRAP) : org.json.JSONObject.NULL);
                             rObj.put("file_size", rc.getInt(4));
-                            rObj.put("storage_path", rc.isNull(5) ? org.json.JSONObject.NULL : rc.getString(5));
+                            String sp = rc.isNull(5) ? null : rc.getString(5);
+                            if (sp != null && sp.startsWith("receipts/")) {
+                                String binPath = "recycle/" + sp;
+                                com.expenseos.cloud.StorageQueue.move(ctx, sp, binPath);
+                                sp = binPath;
+                            }
+                            rObj.put("storage_path", sp == null ? org.json.JSONObject.NULL : sp);
                             receiptsArr.put(rObj);
                         }
                     }
