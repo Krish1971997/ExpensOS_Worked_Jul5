@@ -332,6 +332,26 @@
                 </LinearLayout>
 
                 <LinearLayout
+                    android:id="@+id/drawerExpenseCharts"
+                    style="@style/DrawerItem"
+                    android:onClick="openExpenseCharts">
+
+                    <ImageView
+                        android:layout_width="26dp"
+                        android:layout_height="26dp"
+                        android:contentDescription="@null"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_stats" />
+
+                    <TextView
+                        style="@style/Text.Body"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="@dimen/space_3"
+                        android:text="Expense Charts" />
+                </LinearLayout>
+
+                <LinearLayout
                     android:id="@+id/drawerMonthlyReport"
                     style="@style/DrawerItem">
 

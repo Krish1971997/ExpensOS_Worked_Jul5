@@ -253,6 +253,7 @@ public class HomeActivity extends AppCompatActivity {
 
         // NEW
 // NEW
+
         View drawerMonthlyReport = findViewById(R.id.drawerMonthlyReport);
         if (drawerMonthlyReport != null) drawerMonthlyReport.setOnClickListener(v -> {
             drawerLayout.closeDrawer(GravityCompat.START);
@@ -299,6 +300,46 @@ public class HomeActivity extends AppCompatActivity {
             drawerLayout.closeDrawer(GravityCompat.START);
             startActivity(new Intent(this, TimesheetActivity.class));
         });
+
+        // Day-wise expense charts (daily / week / month comparison)
+        wireExpenseChartsEntry();
+    }
+
+    // ── Expense Charts drawer entry ───────────────────────
+    // Two independent paths so the row can never be dead:
+    //   a) android:onClick="openExpenseCharts" in activity_home.xml
+    //   b) explicit listeners attached below in setupDrawer()
+    // Every child view of the row gets the listener too, because a clickable
+    // child would otherwise swallow the tap and the row would do nothing.
+    public void openExpenseCharts(View v) {
+        if (drawerLayout != null) drawerLayout.closeDrawer(GravityCompat.START);
+        try {
+            startActivity(new Intent(HomeActivity.this, ExpenseChartsActivity.class));
+        } catch (Exception e) {
+            android.util.Log.e("HomeActivity", "ExpenseCharts open failed", e);
+            android.widget.Toast.makeText(this,
+                    "Charts open failed: " + e.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void wireExpenseChartsEntry() {
+        View row = findViewById(R.id.drawerExpenseCharts);
+        if (row == null) {
+            android.util.Log.e("HomeActivity", "drawerExpenseCharts row NOT FOUND in layout");
+            return;
+        }
+        View.OnClickListener open = this::openExpenseCharts;
+        row.setOnClickListener(open);
+        row.setClickable(true);
+        row.setFocusable(true);
+        if (row instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) row;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View child = g.getChildAt(i);
+                child.setOnClickListener(open);
+                child.setClickable(true);
+            }
+        }
     }
 
     // ── Sync Button ───────────────────────────────────────

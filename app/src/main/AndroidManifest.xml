@@ -96,6 +96,10 @@
         <activity android:name=".ui.LogActivity" />
         <activity android:name=".ui.BudgetActivity" />
         <activity android:name=".ui.StatsActivity" />
+        <activity
+            android:name=".ui.ExpenseChartsActivity"
+            android:exported="false"
+            android:label="Expense Charts" />
         <activity android:name=".ui.CategoryStatsActivity" />
         <activity android:name=".ui.BackupActivity" />
         <activity android:name=".ui.ConfigActivity" />

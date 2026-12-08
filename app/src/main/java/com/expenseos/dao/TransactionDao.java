@@ -498,6 +498,38 @@ public class TransactionDao {
         }
     }
 
+    // ── Day-wise EXPENSE totals for an inclusive date range (charts) ──────
+    // Used by ExpenseChartsActivity: returns one bucket per day that actually
+    // has at least one EXPENSE row. Days with no spend are simply absent — the
+    // caller fills the gaps with 0 so the chart keeps an even time axis.
+    // Deliberately NOT book-scoped: the active book is usually one-per-month,
+    // so a "this month vs last month" comparison has to span books.
+    public List<com.expenseos.model.DailyExpense> dailyExpenseBetween(
+            java.time.LocalDate from, java.time.LocalDate to) {
+        List<com.expenseos.model.DailyExpense> rows = new ArrayList<>();
+        if (from == null || to == null || to.isBefore(from)) return rows;
+        String sql = "SELECT date(txn_datetime) AS day, "
+                + "COALESCE(SUM(amount), 0) AS total, COUNT(*) AS cnt "
+                + "FROM transactions "
+                + "WHERE type = 'EXPENSE' "
+                + "  AND date(txn_datetime) BETWEEN ? AND ? "
+                + "GROUP BY date(txn_datetime) ORDER BY day";
+        try (Cursor c = db.rawQuery(sql,
+                new String[]{from.toString(), to.toString()})) {
+            while (c.moveToNext()) {
+                String day = c.getString(0);
+                if (day == null) continue;
+                rows.add(new com.expenseos.model.DailyExpense(
+                        java.time.LocalDate.parse(day),
+                        BigDecimal.valueOf(c.getDouble(1)),
+                        c.getInt(2)));
+            }
+        } catch (Exception e) {
+            Log.i(TAG, "dailyExpenseBetween(); --> " + e.getMessage());
+        }
+        return rows;
+    }
+
     // ── Category breakdown for a specific month ──────
     public List<Map<String, Object>> categoryBreakdownByMonth(String type, int year, int month, Integer bookId) {
         List<String> params = new ArrayList<>();
