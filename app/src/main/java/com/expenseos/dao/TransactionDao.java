@@ -502,20 +502,36 @@ public class TransactionDao {
     // Used by ExpenseChartsActivity: returns one bucket per day that actually
     // has at least one EXPENSE row. Days with no spend are simply absent — the
     // caller fills the gaps with 0 so the chart keeps an even time axis.
-    // Deliberately NOT book-scoped: the active book is usually one-per-month,
-    // so a "this month vs last month" comparison has to span books.
+    // Old signature kept so any other caller still compiles (no book filter).
     public List<com.expenseos.model.DailyExpense> dailyExpenseBetween(
             java.time.LocalDate from, java.time.LocalDate to) {
+        return dailyExpenseBetween(from, to, null);
+    }
+
+    // bookIds == null -> all books; empty list -> nothing; else only those books.
+    public List<com.expenseos.model.DailyExpense> dailyExpenseBetween(
+            java.time.LocalDate from, java.time.LocalDate to, List<Integer> bookIds) {
         List<com.expenseos.model.DailyExpense> rows = new ArrayList<>();
         if (from == null || to == null || to.isBefore(from)) return rows;
-        String sql = "SELECT date(txn_datetime) AS day, "
+        if (bookIds != null && bookIds.isEmpty()) return rows;
+        StringBuilder sql = new StringBuilder("SELECT date(txn_datetime) AS day, "
                 + "COALESCE(SUM(amount), 0) AS total, COUNT(*) AS cnt "
                 + "FROM transactions "
                 + "WHERE type = 'EXPENSE' "
-                + "  AND date(txn_datetime) BETWEEN ? AND ? "
-                + "GROUP BY date(txn_datetime) ORDER BY day";
-        try (Cursor c = db.rawQuery(sql,
-                new String[]{from.toString(), to.toString()})) {
+                + "  AND date(txn_datetime) BETWEEN ? AND ? ");
+        List<String> args = new ArrayList<>();
+        args.add(from.toString());
+        args.add(to.toString());
+        if (bookIds != null) {
+            sql.append(" AND book_id IN (");
+            for (int i = 0; i < bookIds.size(); i++) {
+                sql.append(i > 0 ? ",?" : "?");
+                args.add(String.valueOf(bookIds.get(i)));
+            }
+            sql.append(") ");
+        }
+        sql.append("GROUP BY date(txn_datetime) ORDER BY day");
+        try (Cursor c = db.rawQuery(sql.toString(), args.toArray(new String[0]))) {
             while (c.moveToNext()) {
                 String day = c.getString(0);
                 if (day == null) continue;

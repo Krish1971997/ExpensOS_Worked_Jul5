@@ -1,5 +1,6 @@
 package com.expenseos.ui;
 
+import android.app.DatePickerDialog;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.view.View;
@@ -9,7 +10,9 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 
 import com.expenseos.R;
+import com.expenseos.dao.CashBookDao;
 import com.expenseos.dao.TransactionDao;
+import com.expenseos.model.CashBook;
 import com.expenseos.model.DailyExpense;
 import com.github.mikephil.charting.charts.CombinedChart;
 import com.github.mikephil.charting.components.Legend;
@@ -40,14 +43,14 @@ import java.util.Map;
 
 /**
  * Expense Charts — day-wise expense tracking with period comparison.
- *
+ * <p>
  * Three ranges, all fed from the real transactions table (EXPENSE rows only):
- *
- *  • Daily  → last 30 days, one bar per day (₹) + orange running-total line on a
- *             secondary axis (the combo style of the reference chart).
- *  • Week   → this week (Mon–Sun) vs last week, day-by-day grouped bars.
- *  • Month  → this month vs last month, day-of-month grouped bars.
- *
+ * <p>
+ * • Daily  → last 30 days, one bar per day (₹) + orange running-total line on a
+ * secondary axis (the combo style of the reference chart).
+ * • Week   → this week (Mon–Sun) vs last week, day-by-day grouped bars.
+ * • Month  → this month vs last month, day-of-month grouped bars.
+ * <p>
  * Totals + % change vs the previous period are shown in the summary card.
  */
 public class ExpenseChartsActivity extends AppCompatActivity {
@@ -72,8 +75,20 @@ public class ExpenseChartsActivity extends AppCompatActivity {
 
     private boolean comparing = false;
     private double prevTotalForDelta = 0d;
-    private String curPeriodName = "last 30 days";
+    private final String curPeriodName = "last 30 days";
     private String prevPeriodName = "previous 30 days";
+
+    private TextView tvPeriodTitle;
+    private LocalDate anchor;          // any date inside the period being viewed
+    private LocalDate periodStart;
+    private List<CashBook> allBooks = new ArrayList<>();
+    private String curLegend = "";
+    private String prevLegend = "";
+
+    // Credit Card book "<Month> Credit Card": which month's name holds that month's spend?
+    // 0 = same month name. If Aug spend lives in "September 2026 Credit Card", set to 1.
+    private static final int CC_MONTH_OFFSET = 0;
+    private static final String BOOKS_NOTE = "Main · Expense · Food · Credit Card";
 
     private int cPrimary, cPrimaryLight, cOrange, cText, cMuted, cGrid, cDanger, cSuccess;
 
@@ -118,6 +133,12 @@ public class ExpenseChartsActivity extends AppCompatActivity {
         chipWeek.setOnClickListener(v -> setMode(MODE_WEEK));
         chipMonth.setOnClickListener(v -> setMode(MODE_MONTH));
 
+        tvPeriodTitle = findViewById(R.id.tvPeriodTitle);
+        findViewById(R.id.btnPrevPeriod).setOnClickListener(v -> shift(-1));
+        findViewById(R.id.btnNextPeriod).setOnClickListener(v -> shift(1));
+        tvPeriodTitle.setOnClickListener(v -> pickDate());
+        anchor = initialAnchor();
+
         setupChart();
         reload();
     }
@@ -133,6 +154,69 @@ public class ExpenseChartsActivity extends AppCompatActivity {
         if (mode == m) return;
         mode = m;
         reload();
+    }
+
+    // Anchor = month of the OPEN cashbook ("August 2026", "August 2026 Food" -> Aug 2026).
+    private LocalDate initialAnchor() {
+        YearMonth bm;
+        try {
+            String n = com.expenseos.util.AppConfig.get(this).getActiveBookName();
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("^\\s*([A-Za-z]+\\s+\\d{4})").matcher(n == null ? "" : n);
+            bm = m.find()
+                    ? YearMonth.parse(m.group(1).replaceAll("\\s+", " "),
+                    DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH))
+                    : YearMonth.now();
+        } catch (Exception e) {
+            bm = YearMonth.now();
+        }
+        LocalDate t = LocalDate.now();
+        YearMonth nowYm = YearMonth.from(t);
+        if (bm.equals(nowYm)) return t;                       // current month -> today based
+        return bm.isBefore(nowYm) ? bm.atEndOfMonth() : bm.atDay(1);
+    }
+
+    private void shift(int dir) {
+        if (mode == MODE_DAILY) anchor = anchor.plusDays(30L * dir);
+        else if (mode == MODE_WEEK) anchor = anchor.plusWeeks(dir);
+        else anchor = anchor.plusMonths(dir);
+        reload();
+    }
+
+    private void pickDate() {
+        new DatePickerDialog(this, (v, y, m, d) -> {
+            anchor = LocalDate.of(y, m + 1, d);
+            reload();
+        }, anchor.getYear(), anchor.getMonthValue() - 1, anchor.getDayOfMonth()).show();
+    }
+
+    // Only the 4 cashbook series, for every month the range touches.
+    private List<Integer> bookIdsFor(LocalDate from, LocalDate to) {
+        DateTimeFormatter mf = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH);
+        List<String> names = new ArrayList<>();
+        for (YearMonth m = YearMonth.from(from); !m.isAfter(YearMonth.from(to)); m = m.plusMonths(1)) {
+            String base = m.format(mf);
+            names.add(base);
+            names.add(base + " Expense");
+            names.add(base + " Food");
+            names.add(m.plusMonths(CC_MONTH_OFFSET).format(mf) + " Credit Card");
+        }
+        List<Integer> ids = new ArrayList<>();
+        for (CashBook b : allBooks) {
+            if (b.getName() == null) continue;
+            String bn = b.getName().trim();
+            for (String n : names) {
+                if (n.equalsIgnoreCase(bn)) {
+                    ids.add(b.getId());
+                    break;
+                }
+            }
+        }
+        return ids;
+    }
+
+    private Map<LocalDate, DailyExpense> fetch(TransactionDao dao, LocalDate from, LocalDate to) {
+        return toMap(dao.dailyExpenseBetween(from, to, bookIdsFor(from, to)));
     }
 
     private void reload() {
@@ -155,18 +239,19 @@ public class ExpenseChartsActivity extends AppCompatActivity {
 
     // ── Data ────────────────────────────────────────────────
     private void loadData() {
-        LocalDate today = LocalDate.now();
         TransactionDao dao = new TransactionDao(this);
+        allBooks = new CashBookDao(this).findAll();
         axisLabels.clear();
         fullLabels.clear();
         comparing = false;
         DateTimeFormatter f = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH);
+        DateTimeFormatter mf = DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH);
 
         if (mode == MODE_DAILY) {
-            LocalDate start = today.minusDays(29);
-            Map<LocalDate, DailyExpense> mc = toMap(dao.dailyExpenseBetween(start, today));
-            Map<LocalDate, DailyExpense> mp = toMap(
-                    dao.dailyExpenseBetween(today.minusDays(59), today.minusDays(30)));
+            LocalDate start = anchor.minusDays(29);
+            periodStart = start;
+            Map<LocalDate, DailyExpense> mc = fetch(dao, start, anchor);
+            Map<LocalDate, DailyExpense> mp = fetch(dao, anchor.minusDays(59), anchor.minusDays(30));
 
             cur = new double[30];
             curCount = new int[30];
@@ -174,7 +259,7 @@ public class ExpenseChartsActivity extends AppCompatActivity {
                 LocalDate d = start.plusDays(i);
                 String lbl = d.format(f);
                 fullLabels.add(lbl);
-                axisLabels.add((i % 3 == 0 || i == 29) ? lbl : "");
+                axisLabels.add(lbl);
                 DailyExpense de = mc.get(d);
                 if (de != null) {
                     cur[i] = de.getAmount().doubleValue();
@@ -185,19 +270,20 @@ public class ExpenseChartsActivity extends AppCompatActivity {
             for (DailyExpense de : mp.values()) pt += de.getAmount().doubleValue();
             prevTotalForDelta = pt;
 
-            curPeriodName = "last 30 days";
-            prevPeriodName = "previous 30 days";
-            tvRangeSub.setText("Last 30 days · all cash books");
-            tvSummaryLabel.setText("Last 30 days spend");
+            prevPeriodName = anchor.minusDays(59).format(f) + " – " + anchor.minusDays(30).format(f);
+            tvPeriodTitle.setText(start.format(f) + " – " + anchor.format(f) + " " + anchor.getYear());
+            tvRangeSub.setText("30 days · " + BOOKS_NOTE);
+            tvSummaryLabel.setText("30-day spend");
             tvChartTitle.setText("Daily expenses");
             tvChartSub.setText("Bars = day spend · Orange line = running total");
 
         } else if (mode == MODE_WEEK) {
-            LocalDate monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+            LocalDate monday = anchor.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
             LocalDate sunday = monday.plusDays(6);
-            Map<LocalDate, DailyExpense> mc = toMap(dao.dailyExpenseBetween(monday, sunday));
-            Map<LocalDate, DailyExpense> mp = toMap(
-                    dao.dailyExpenseBetween(monday.minusDays(7), monday.minusDays(1)));
+            LocalDate pMon = monday.minusDays(7);
+            periodStart = monday;
+            Map<LocalDate, DailyExpense> mc = fetch(dao, monday, sunday);
+            Map<LocalDate, DailyExpense> mp = fetch(dao, pMon, monday.minusDays(1));
 
             cur = new double[7];
             prev = new double[7];
@@ -220,18 +306,25 @@ public class ExpenseChartsActivity extends AppCompatActivity {
             prevTotalForDelta = pt;
             comparing = true;
 
-            curPeriodName = "this week";
-            prevPeriodName = "last week";
-            tvRangeSub.setText(monday.format(f) + " – " + sunday.format(f) + " · all cash books");
-            tvSummaryLabel.setText("This week spend");
-            tvChartTitle.setText("This week vs last week");
-            tvChartSub.setText("Blue = this week · Light blue = same day last week");
+            LocalDate ref = monday.plusDays(3);                 // Thursday decides which month the week belongs to
+            int wk = (ref.getDayOfMonth() - 1) / 7 + 1;         // Week 1..5 of that month
+            String rng = monday.format(f) + " – " + sunday.format(f);
+            String prng = pMon.format(f) + " – " + monday.minusDays(1).format(f);
+            curLegend = rng;
+            prevLegend = prng;
+            prevPeriodName = prng;
+            tvPeriodTitle.setText("Week " + wk + " · " + ref.format(mf));
+            tvRangeSub.setText(rng + " · " + BOOKS_NOTE);
+            tvSummaryLabel.setText("Week " + wk + " spend");
+            tvChartTitle.setText("Week " + wk + " vs previous week");
+            tvChartSub.setText("Blue = " + rng + " · Light blue = " + prng);
 
         } else {
-            YearMonth ym = YearMonth.from(today);
+            YearMonth ym = YearMonth.from(anchor);
             YearMonth pym = ym.minusMonths(1);
-            Map<LocalDate, DailyExpense> mc = toMap(dao.dailyExpenseBetween(ym.atDay(1), ym.atEndOfMonth()));
-            Map<LocalDate, DailyExpense> mp = toMap(dao.dailyExpenseBetween(pym.atDay(1), pym.atEndOfMonth()));
+            periodStart = ym.atDay(1);
+            Map<LocalDate, DailyExpense> mc = fetch(dao, ym.atDay(1), ym.atEndOfMonth());
+            Map<LocalDate, DailyExpense> mp = fetch(dao, pym.atDay(1), pym.atEndOfMonth());
 
             int len = ym.lengthOfMonth();
             cur = new double[len];
@@ -239,9 +332,8 @@ public class ExpenseChartsActivity extends AppCompatActivity {
             curCount = new int[len];
             for (int i = 0; i < len; i++) {
                 int day = i + 1;
-                String lbl = String.valueOf(day);
                 fullLabels.add(ym.atDay(day).format(f));
-                axisLabels.add((day == 1 || day % 5 == 0 || day == len) ? lbl : "");
+                axisLabels.add(String.valueOf(day));
                 DailyExpense a = mc.get(ym.atDay(day));
                 if (a != null) {
                     cur[i] = a.getAmount().doubleValue();
@@ -257,14 +349,14 @@ public class ExpenseChartsActivity extends AppCompatActivity {
             prevTotalForDelta = pt;
             comparing = true;
 
-            DateTimeFormatter mf = DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH);
-            curPeriodName = "this month";
-            prevPeriodName = "last month";
-            tvRangeSub.setText(ym.format(mf) + " · all cash books");
-            tvSummaryLabel.setText("This month spend");
-            tvChartTitle.setText("This month vs last month");
-            tvChartSub.setText("Blue = " + ym.format(DateTimeFormatter.ofPattern("MMM", Locale.ENGLISH))
-                    + " · Light blue = " + pym.format(DateTimeFormatter.ofPattern("MMM", Locale.ENGLISH)));
+            curLegend = ym.format(mf);
+            prevLegend = pym.format(mf);
+            prevPeriodName = prevLegend;
+            tvPeriodTitle.setText(ym.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)));
+            tvRangeSub.setText(curLegend + " · " + BOOKS_NOTE);
+            tvSummaryLabel.setText(curLegend + " spend");
+            tvChartTitle.setText(curLegend + " vs " + prevLegend);
+            tvChartSub.setText("Blue = " + curLegend + " · Light blue = " + prevLegend);
         }
     }
 
@@ -319,7 +411,8 @@ public class ExpenseChartsActivity extends AppCompatActivity {
         BarData barData;
         if (comparing) {
             List<BarEntry> prevBars = new ArrayList<>();
-            for (int i = 0; i < prev.length; i++) prevBars.add(new BarEntry(i + off, (float) prev[i]));
+            for (int i = 0; i < prev.length; i++)
+                prevBars.add(new BarEntry(i + off, (float) prev[i]));
             BarDataSet prevSet = new BarDataSet(prevBars, barLabel(false));
             prevSet.setColor(cPrimaryLight);
             prevSet.setDrawValues(false);
@@ -357,6 +450,7 @@ public class ExpenseChartsActivity extends AppCompatActivity {
 
         chart.getAxisRight().setEnabled(!comparing);
 
+        chart.fitScreen();
         chart.clear();
         chart.setData(data);
         chart.notifyDataSetChanged();
@@ -364,9 +458,8 @@ public class ExpenseChartsActivity extends AppCompatActivity {
     }
 
     private String barLabel(boolean current) {
-        if (mode == MODE_WEEK) return current ? "This week" : "Last week";
-        if (mode == MODE_MONTH) return current ? "This month" : "Last month";
-        return "Daily spend";
+        if (mode == MODE_DAILY) return "Daily spend";
+        return current ? curLegend : prevLegend;
     }
 
     private void bindDelta(double curTotal) {
@@ -393,11 +486,9 @@ public class ExpenseChartsActivity extends AppCompatActivity {
     }
 
     private int elapsedBuckets() {
-        LocalDate today = LocalDate.now();
-        if (mode == MODE_DAILY) return 30;
-        if (mode == MODE_MONTH) return Math.min(today.getDayOfMonth(), Math.max(1, cur.length));
-        LocalDate monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
-        return (int) (java.time.temporal.ChronoUnit.DAYS.between(monday, today) + 1);
+        // Days of the viewed period that have already happened (all of them for a past period).
+        long d = java.time.temporal.ChronoUnit.DAYS.between(periodStart, LocalDate.now()) + 1;
+        return (int) Math.max(1, Math.min(d, cur.length));
     }
 
     // ── Chart setup ─────────────────────────────────────────
@@ -405,10 +496,11 @@ public class ExpenseChartsActivity extends AppCompatActivity {
         chart.getDescription().setEnabled(false);
         chart.setDrawGridBackground(false);
         chart.setDrawBorders(false);
-        chart.setScaleEnabled(false);
+        chart.setScaleXEnabled(true);
+        chart.setScaleYEnabled(false);
         chart.setPinchZoom(false);
-        chart.setDragEnabled(false);
-        chart.setDoubleTapToZoomEnabled(false);
+        chart.setDragEnabled(true);
+        chart.setDoubleTapToZoomEnabled(true);
         chart.setExtraOffsets(6f, 12f, 6f, 6f);
         chart.setNoDataText("No expenses recorded for this period");
         chart.setNoDataTextColor(cMuted);
@@ -422,6 +514,7 @@ public class ExpenseChartsActivity extends AppCompatActivity {
         x.setAxisLineColor(cMuted);
         x.setGranularity(1f);
         x.setGranularityEnabled(true);
+        x.setLabelCount(7, false);
         x.setAxisMinimum(-0.6f);
         x.setTextColor(cMuted);
         x.setTextSize(9f);
