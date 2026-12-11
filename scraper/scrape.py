@@ -86,11 +86,18 @@ def _jio_categories(page):
     return found or JIO_CATEGORIES
 
 def _load_jio_category(page, name, bucket):
-    # Collects every plans response fired while this category page loads
+    seen = []  # every XHR/fetch call made while the page loads (debug output)
+
     def on_response(resp):
         try:
-            if "mdmdata/recharge/fetch" in resp.url:
-                bucket.append(resp.json())
+            if resp.request.resource_type not in ("xhr", "fetch"):
+                return
+            seen.append(f"{resp.status} {resp.request.method} {resp.url[:140]}")
+            if "json" in resp.headers.get("content-type", ""):
+                body = resp.json()
+                # Any JSON that carries a plans list counts, whatever the endpoint is called
+                if isinstance(body, dict) and body.get("list"):
+                    bucket.append(body)
         except Exception as e:
             print("JIO response read failed:", e)
 
@@ -101,17 +108,26 @@ def _load_jio_category(page, name, bucket):
     finally:
         page.remove_listener("response", on_response)
 
+    if not bucket:
+        # Shows whether the page redirected, or which calls it made instead
+        print(f"JIO '{name}': nothing captured | final url: {page.url} | title: {page.title()}")
+        for line in seen[:25]:
+            print("   xhr:", line)
+
 def scrape_jio(page):
     rows = {}
     for name in _jio_categories(page):
         if name in SKIP_CATEGORIES:
             continue
         bucket = []
+        ctx = page.context.browser.new_context()  # fresh storage per category, in case the site caches plans locally
         try:
-            _load_jio_category(page, name, bucket)
+            _load_jio_category(ctx.new_page(), name, bucket)
         except Exception as e:
             print(f"JIO category '{name}' failed: {e}")  # keep going with the other categories
             continue
+        finally:
+            ctx.close()
 
         before = len(rows)
         for body in bucket:
