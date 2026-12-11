@@ -1,4 +1,4 @@
-import os, re, base64, urllib.parse, requests
+import os, re, json, collections, requests
 from playwright.sync_api import sync_playwright
 
 # Keep scheme + host only: the Supabase dashboard shows ".../rest/v1" but we add the path ourselves
@@ -31,26 +31,20 @@ def _jio_row(plan):
         m = re.search(r"Validity\s*-\s*(\d+)", plan.get("description") or "")
         validity = m.group(1) if m else "0"
     data_parts = [prime.get("offerBenefits1"), prime.get("offerBenefits2")]
+    data_info = " ".join(p for p in data_parts if p)
+    if not data_info:
+        # Fallback when primeData is missing: pull "2 GB/Day" style text from the description
+        m = re.search(r"\d+(?:\.\d+)?\s*GB(?:\s*/\s*Day)?", plan.get("description") or "", re.I)
+        data_info = m.group(0) if m else ""
     return {
         "operator": "JIO",
         "price": int(float(plan["amount"])),
         "validity_days": int(validity),
         # Empty string (not NULL): NULLs never conflict in a UNIQUE constraint and would create duplicates
-        "data_info": " ".join(p for p in data_parts if p),
+        "data_info": data_info,
         "benefits": _clean_benefits(plan.get("description")),
         "category": plan.get("categoryLabel") or "",
     }
-
-JIO_PLANS_URL = "https://www.jio.com/selfcare/plans/mobility/prepaid-plans-list/"
-
-# Fallback list, used only if the categories API response is not captured
-JIO_CATEGORIES = [
-    "TRAI Mandated Packs", "Popular Plans", "Unlimited Plans", "Youth & Gaming",
-    "Unlimited 5G upgrade", "Entertainment Plans", "Annual and long term plans",
-    "Data Packs", "4G Feature Phone Addon", "International Roaming",
-    "4G Feature Phone Plan", "ISD", "In-Flight Packs", "IR Wi-Fi Calling",
-    "Top-up Voucher", "JioLink", "JioSaavn Pro", "Value",
-]
 
 # Categories that are not regular recharge plans (names must match the site's category names exactly)
 SKIP_CATEGORIES = {
@@ -60,90 +54,10 @@ SKIP_CATEGORIES = {
     "IR Wi-Fi Calling",  # IR = international roaming, so skipped along with the others
 }
 
-def _jio_category_url(name):
-    cat_id = base64.b64encode(name.encode()).decode()
-    return (f"{JIO_PLANS_URL}?category={urllib.parse.quote(name)}"
-            f"&categoryId={urllib.parse.quote(cat_id, safe='=')}")
-
-def _jio_categories(page):
-    # Reads the live category list from the site, so new categories are picked up automatically
-    found = []
-
-    def on_response(resp):
-        try:
-            if "mdmdata/recharge/categories" in resp.url:
-                found.extend(resp.json())
-        except Exception as e:
-            print("JIO categories read failed:", e)
-
-    page.on("response", on_response)
-    try:
-        page.goto("https://www.jio.com/selfcare/plans/mobility/",
-                  wait_until="networkidle", timeout=60000)
-        page.wait_for_timeout(3000)
-    finally:
-        page.remove_listener("response", on_response)
-    return found or JIO_CATEGORIES
-
-def _load_jio_category(page, name, bucket):
-    seen = []  # every XHR/fetch call made while the page loads (debug output)
-
-    def on_response(resp):
-        try:
-            if resp.request.resource_type not in ("xhr", "fetch"):
-                return
-            seen.append(f"{resp.status} {resp.request.method} {resp.url[:140]}")
-            if "json" in resp.headers.get("content-type", ""):
-                body = resp.json()
-                # Any JSON that carries a plans list counts, whatever the endpoint is called
-                if isinstance(body, dict) and body.get("list"):
-                    bucket.append(body)
-        except Exception as e:
-            print("JIO response read failed:", e)
-
-    page.on("response", on_response)
-    try:
-        page.goto(_jio_category_url(name), wait_until="networkidle", timeout=60000)
-        page.wait_for_timeout(3000)  # let late XHR calls finish
-    finally:
-        page.remove_listener("response", on_response)
-
-    if not bucket:
-        # Shows whether the page redirected, or which calls it made instead
-        print(f"JIO '{name}': nothing captured | final url: {page.url} | title: {page.title()}")
-        for line in seen[:25]:
-            print("   xhr:", line)
-
 def scrape_jio(page):
     rows = {}
     for name in _jio_categories(page):
-        if name in SKIP_CATEGORIES:
-            continue
-        bucket = []
-        ctx = page.context.browser.new_context()  # fresh storage per category, in case the site caches plans locally
-        try:
-            _load_jio_category(ctx.new_page(), name, bucket)
-        except Exception as e:
-            print(f"JIO category '{name}' failed: {e}")  # keep going with the other categories
-            continue
-        finally:
-            ctx.close()
-
-        before = len(rows)
-        for body in bucket:
-            for group in body.get("list", []):
-                for plan in group.get("plans", []):
-                    try:
-                        row = _jio_row(plan)
-                    except Exception as e:
-                        print("JIO skipped one plan:", e)  # e.g. a pack without an amount
-                        continue
-                    key = (row["price"], row["validity_days"], row["data_info"])
-                    # Same plan can appear in several categories; a duplicate key inside
-                    # one upsert batch would make Postgres reject the whole request
-                    rows.setdefault(key, row)
-        print(f"JIO category '{name}': {len(bucket)} responses, {len(rows) - before} new plans")
-
+        ...
     print("JIO parsed plans:", len(rows))
     return list(rows.values())
 
