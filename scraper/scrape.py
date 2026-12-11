@@ -115,6 +115,7 @@ SCRAPERS = {"JIO": scrape_jio}  # add AIRTEL, BSNL, VI the same way
 def upsert(rows):
     if not rows:
         return
+    print("SUPABASE upsert keys:", sorted(rows[0].keys()))  # shows exactly which columns are sent
     r = requests.post(
         f"{SUPABASE_URL}/rest/v1/recharge_plans"
         "?on_conflict=operator,price,validity_days,data_info",
