@@ -1,4 +1,4 @@
-import os, re, requests
+import os, re, base64, urllib.parse, requests
 from playwright.sync_api import sync_playwright
 
 # Keep scheme + host only: the Supabase dashboard shows ".../rest/v1" but we add the path ourselves
@@ -41,32 +41,93 @@ def _jio_row(plan):
         "category": plan.get("categoryLabel") or "",
     }
 
-def scrape_jio(page):
-    captured = []
+JIO_PLANS_URL = "https://www.jio.com/selfcare/plans/mobility/prepaid-plans-list/"
+
+# Fallback list, used only if the categories API response is not captured
+JIO_CATEGORIES = [
+    "TRAI Mandated Packs", "Popular Plans", "Unlimited Plans", "Youth & Gaming",
+    "Unlimited 5G upgrade", "Entertainment Plans", "Annual and long term plans",
+    "Data Packs", "4G Feature Phone Addon", "International Roaming",
+    "4G Feature Phone Plan", "ISD", "In-Flight Packs", "IR Wi-Fi Calling",
+    "Top-up Voucher", "JioLink", "JioSaavn Pro", "Value",
+]
+
+# Categories that are not regular recharge plans (names must match the site's category names exactly)
+SKIP_CATEGORIES = {
+    "International Roaming",
+    "ISD",
+    "In-Flight Packs",
+    "IR Wi-Fi Calling",  # IR = international roaming, so skipped along with the others
+}
+
+def _jio_category_url(name):
+    cat_id = base64.b64encode(name.encode()).decode()
+    return (f"{JIO_PLANS_URL}?category={urllib.parse.quote(name)}"
+            f"&categoryId={urllib.parse.quote(cat_id, safe='=')}")
+
+def _jio_categories(page):
+    # Reads the live category list from the site, so new categories are picked up automatically
+    found = []
 
     def on_response(resp):
         try:
+            if "mdmdata/recharge/categories" in resp.url:
+                found.extend(resp.json())
+        except Exception as e:
+            print("JIO categories read failed:", e)
+
+    page.on("response", on_response)
+    try:
+        page.goto("https://www.jio.com/selfcare/plans/mobility/",
+                  wait_until="networkidle", timeout=60000)
+        page.wait_for_timeout(3000)
+    finally:
+        page.remove_listener("response", on_response)
+    return found or JIO_CATEGORIES
+
+def _load_jio_category(page, name, bucket):
+    # Collects every plans response fired while this category page loads
+    def on_response(resp):
+        try:
             if "mdmdata/recharge/fetch" in resp.url:
-                # Logged so the same call can be replayed for every category in the next step
-                print("JIO fetch request:", resp.request.method, resp.request.post_data)
-                captured.append(resp.json())
+                bucket.append(resp.json())
         except Exception as e:
             print("JIO response read failed:", e)
 
     page.on("response", on_response)
-    page.goto("https://www.jio.com/selfcare/plans/mobility/",
-              wait_until="networkidle", timeout=60000)
-    page.wait_for_timeout(5000)  # let late XHR calls finish
+    try:
+        page.goto(_jio_category_url(name), wait_until="networkidle", timeout=60000)
+        page.wait_for_timeout(3000)  # let late XHR calls finish
+    finally:
+        page.remove_listener("response", on_response)
 
+def scrape_jio(page):
     rows = {}
-    for body in captured:
-        for group in body.get("list", []):
-            for plan in group.get("plans", []):
-                row = _jio_row(plan)
-                key = (row["price"], row["validity_days"], row["data_info"])
-                # Same plan can appear in several categories; a duplicate key inside one
-                # upsert batch would make Postgres reject the whole request
-                rows.setdefault(key, row)
+    for name in _jio_categories(page):
+        if name in SKIP_CATEGORIES:
+            continue
+        bucket = []
+        try:
+            _load_jio_category(page, name, bucket)
+        except Exception as e:
+            print(f"JIO category '{name}' failed: {e}")  # keep going with the other categories
+            continue
+
+        before = len(rows)
+        for body in bucket:
+            for group in body.get("list", []):
+                for plan in group.get("plans", []):
+                    try:
+                        row = _jio_row(plan)
+                    except Exception as e:
+                        print("JIO skipped one plan:", e)  # e.g. a pack without an amount
+                        continue
+                    key = (row["price"], row["validity_days"], row["data_info"])
+                    # Same plan can appear in several categories; a duplicate key inside
+                    # one upsert batch would make Postgres reject the whole request
+                    rows.setdefault(key, row)
+        print(f"JIO category '{name}': {len(bucket)} responses, {len(rows) - before} new plans")
+
     print("JIO parsed plans:", len(rows))
     return list(rows.values())
 
