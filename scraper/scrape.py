@@ -54,11 +54,60 @@ SKIP_CATEGORIES = {
     "IR Wi-Fi Calling",  # IR = international roaming, so skipped along with the others
 }
 
+def _walk_plans(node):
+    # Yields every dict that looks like a plan, wherever it sits inside the JSON
+    if isinstance(node, dict):
+        if "amount" in node and "description" in node:
+            yield node
+        else:
+            for v in node.values():
+                yield from _walk_plans(v)
+    elif isinstance(node, list):
+        for v in node:
+            yield from _walk_plans(v)
+
 def scrape_jio(page):
+    captured = []  # (url, parsed JSON) for every recharge API call the page makes
+
+    def on_response(resp):
+        try:
+            if "mdmdata/recharge/" in resp.url and "json" in resp.headers.get("content-type", ""):
+                captured.append((resp.url, resp.json()))
+        except Exception as e:
+            print("JIO response read failed:", e)
+
+    page.on("response", on_response)
+    page.goto("https://www.jio.com/selfcare/plans/mobility/prepaid-plans-list/",
+              wait_until="networkidle", timeout=60000)
+    page.wait_for_timeout(5000)  # let late XHR calls finish
+
     rows = {}
-    for name in _jio_categories(page):
-        ...
-    print("JIO parsed plans:", len(rows))
+    skipped = 0
+    for url, body in captured:
+        plans = list(_walk_plans(body))
+        top = list(body.keys())[:8] if isinstance(body, dict) else type(body).__name__
+        print(f"JIO api: {url[:110]} | top-level: {top} | plans found: {len(plans)}")
+        for plan in plans:
+            try:
+                row = _jio_row(plan)
+            except Exception as e:
+                print("JIO skipped one plan:", e)  # e.g. a pack without an amount
+                continue
+            if row["category"] in SKIP_CATEGORIES:
+                skipped += 1
+                continue
+            key = (row["price"], row["validity_days"], row["data_info"])
+            # A duplicate key inside one upsert batch would make Postgres reject the whole request
+            rows.setdefault(key, row)
+
+    by_category = collections.Counter(r["category"] or "(none)" for r in rows.values())
+    print("JIO per category:", dict(by_category))
+    print(f"JIO parsed plans: {len(rows)} (skipped {skipped} in excluded categories)")
+
+    if not rows:
+        # Nothing parsed: show the raw start of each response so the structure can be checked
+        for url, body in captured:
+            print("JIO raw:", url[:110], json.dumps(body)[:800])
     return list(rows.values())
 
 SCRAPERS = {"JIO": scrape_jio}  # add AIRTEL, BSNL, VI the same way
