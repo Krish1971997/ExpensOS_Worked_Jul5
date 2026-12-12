@@ -159,7 +159,7 @@ def scrape_airtel(page):
                 report("after Browse plans click")
             except Exception as e:
                 print("AIRTEL no 'Browse plans' click possible:", str(e)[:120])
-        finally:
+    finally:
         page.remove_listener("response", on_response)
     return []  # real parsing comes after we see the structure
 
