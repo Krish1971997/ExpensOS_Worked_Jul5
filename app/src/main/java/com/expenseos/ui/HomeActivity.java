@@ -69,6 +69,7 @@ public class HomeActivity extends AppCompatActivity {
 
         com.expenseos.scheduler.SchedulerWorker.schedulePeriodic(this);   // <-- add this
         com.expenseos.scheduler.SchedulerWorker.ensureMonthlyCategoryReportScheduler(this);
+        com.expenseos.scheduler.SchedulerWorker.ensureRechargePlansScheduler(this);
 
         setupBottomNav();
         setupDrawer();
@@ -301,6 +302,12 @@ public class HomeActivity extends AppCompatActivity {
             startActivity(new Intent(this, TimesheetActivity.class));
         });
 
+        View drawerRechargePlans = findViewById(R.id.drawerRechargePlans);
+        if (drawerRechargePlans != null) drawerRechargePlans.setOnClickListener(v -> {
+            drawerLayout.closeDrawer(GravityCompat.START);
+            startActivity(new Intent(this, com.expenseos.recharge.RechargePlansActivity.class));
+        });
+
         // Day-wise expense charts (daily / week / month comparison)
         wireExpenseChartsEntry();
     }
@@ -332,8 +339,7 @@ public class HomeActivity extends AppCompatActivity {
         row.setOnClickListener(open);
         row.setClickable(true);
         row.setFocusable(true);
-        if (row instanceof android.view.ViewGroup) {
-            android.view.ViewGroup g = (android.view.ViewGroup) row;
+        if (row instanceof android.view.ViewGroup g) {
             for (int i = 0; i < g.getChildCount(); i++) {
                 View child = g.getChildAt(i);
                 child.setOnClickListener(open);

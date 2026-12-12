@@ -1112,6 +1112,19 @@ public class LocalDB extends SQLiteOpenHelper {
                 "last4        TEXT PRIMARY KEY," +
                 "payment_type TEXT NOT NULL)");
 
+        // Recharge plans: read-only mirror of the Supabase table (ids come from Supabase,
+        // so this table is NOT in ID_TABLES and has no id_sequences row)
+        db.execSQL("CREATE TABLE IF NOT EXISTS recharge_plans (" +
+                "id            INTEGER PRIMARY KEY," +
+                "operator      TEXT NOT NULL," +
+                "price         INTEGER NOT NULL," +
+                "validity_days INTEGER," +
+                "data_info     TEXT," +
+                "benefits      TEXT," +
+                "category      TEXT," +
+                "updated_at    TEXT)");
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_recharge_operator ON recharge_plans(operator, price)");
+
         db.execSQL("INSERT OR IGNORE INTO card_mappings(last4, payment_type) VALUES('8161','AXIS Neo Card')");
         db.execSQL("INSERT OR IGNORE INTO card_mappings(last4, payment_type) VALUES('5265','Axis Flipkart Card')");
         db.execSQL("INSERT OR IGNORE INTO card_mappings(last4, payment_type) VALUES('5068','SBI Credit Card')");

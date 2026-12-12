@@ -153,6 +153,9 @@
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
         <activity
+            android:name="com.expenseos.recharge.RechargePlansActivity"
+            android:exported="false" />
+        <activity
             android:name=".ui.RecycleBinActivity"
             android:exported="false" />
         <!-- Global search — screens + masters + transaction data -->

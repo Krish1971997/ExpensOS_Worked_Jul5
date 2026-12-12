@@ -145,6 +145,14 @@ public class SchedulerWorker extends Worker {
                     rows = o.files;
                     break;
                 }
+                case "RECHARGE_PLANS_SYNC": {
+                    com.expenseos.recharge.RechargePlansRepo.SyncResult o =
+                            com.expenseos.recharge.RechargePlansRepo.syncFromSupabase(ctx);
+                    ok = o.ok;
+                    message = o.message;
+                    rows = o.rows;
+                    break;
+                }
                 default:
                     ok = false;
                     message = "Unknown scheduler: " + s.getName();
@@ -832,5 +840,22 @@ public class SchedulerWorker extends Worker {
                 + "<td style='padding:8px;'>" + label + "</td>"
                 + "<td style='padding:8px;text-align:right;'>₹" + amount.toPlainString() + "</td>"
                 + "</tr>";
+    }
+
+    /**
+     * Seeds the daily "RECHARGE_PLANS_SYNC" scheduler row (idempotent, same pattern as the
+     * monthly report one). Runs at 03:00, after the GitHub Actions scraper (02:00 IST).
+     */
+    public static void ensureRechargePlansScheduler(Context ctx) {
+        SchedulerDao dao = new SchedulerDao(ctx);
+        if (dao.findByName("RECHARGE_PLANS_SYNC") != null) return;
+
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime today3am = now.withHour(3).withMinute(0).withSecond(0).withNano(0);
+        LocalDateTime nextRun = now.isBefore(today3am) ? today3am : today3am.plusDays(1);
+
+        // NOTE: "DAILY" / "1" must match what SchedulerTimeUtil understands
+        dao.insertScheduler("RECHARGE_PLANS_SYNC", "Recharge Plans Sync (daily)",
+                true, "DAILY", "1", 3, 0, nextRun);
     }
 }
