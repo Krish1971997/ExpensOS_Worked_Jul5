@@ -110,48 +110,58 @@ def scrape_jio(page):
             print("JIO raw:", url[:110], json.dumps(body)[:800])
     return list(rows.values())
 
-# Candidate Airtel plan pages. Edit this list once the real URL is known.
 AIRTEL_URLS = [
     "https://www.airtel.in/recharge-online",
-    "https://www.airtel.in/prepaid-recharge-plans",
 ]
 
 def scrape_airtel(page):
-    # Discovery mode: log the JSON calls the Airtel page makes, the same way Jio's API was found
-    seen = []  # (call info, response body) for JSON responses that look like plan data
+    # Discovery v2: the plan pages made no plan-like JSON calls, so log ALL XHR/fetch calls,
+    # the visible text, and whether the plan data is already inside the HTML
+    calls = []  # (status, method, content-type, size, url, body) for every XHR/fetch response
 
     def on_response(resp):
         try:
             if resp.request.resource_type not in ("xhr", "fetch"):
                 return
-            if "json" not in resp.headers.get("content-type", ""):
-                return
             body = resp.text()
-            if any(k in body.lower() for k in ("validity", "amount", "price", "pack")):
-                seen.append((f"{resp.status} {resp.request.method} {resp.url[:150]}", body))
+            calls.append((resp.status, resp.request.method,
+                          resp.headers.get("content-type", "")[:30], len(body), resp.url, body))
         except Exception:
             pass  # some responses cannot be read (redirects, streams)
+
+    def report(label):
+        print(f"AIRTEL [{label}] xhr/fetch calls: {len(calls)}")
+        for status, method, ctype, size, url, body in calls[:40]:
+            print(f"   {status} {method} {ctype} {size}b {url[:140]}")
+            # Print the start of anything that smells like plan data
+            if any(k in url.lower() for k in ("plan", "pack", "recharge", "browse", "offer")):
+                print("      body:", body[:500].replace("\n", " "))
+        calls.clear()
 
     page.on("response", on_response)
     try:
         for url in AIRTEL_URLS:
-            seen.clear()
+            resp = page.goto(url, wait_until="networkidle", timeout=60000)
+            page.wait_for_timeout(5000)  # let late XHR calls finish
+            html = page.content()
+            print(f"AIRTEL {url} -> status {resp.status if resp else None} | title: {page.title()}")
+            print("AIRTEL html:", len(html), "chars | has __NEXT_DATA__:", "__NEXT_DATA__" in html,
+                  "| 'validity' count:", html.lower().count("validity"))
+            print("AIRTEL visible text:", page.inner_text("body")[:800].replace("\n", " | "))
+            report("on load")
+
+            # Plans may only load after clicking "Browse plans"
             try:
-                resp = page.goto(url, wait_until="networkidle", timeout=60000)
-                page.wait_for_timeout(5000)  # let late XHR calls finish
-                print(f"AIRTEL {url} -> status {resp.status if resp else None}"
-                      f" | final: {page.url} | title: {page.title()}")
+                page.get_by_text(re.compile(r"browse\s*plans", re.I)).first.click(timeout=5000)
+                page.wait_for_timeout(5000)
+                print("AIRTEL visible text after click:",
+                      page.inner_text("body")[:800].replace("\n", " | "))
+                report("after Browse plans click")
             except Exception as e:
-                print(f"AIRTEL {url} failed: {e}")
-                continue
-            for info, body in seen[:10]:
-                print("AIRTEL json:", info, "| size:", len(body))
-                print("   ", body[:500].replace("\n", " "))  # enough to see the structure
+                print("AIRTEL no 'Browse plans' click possible:", str(e)[:120])
     finally:
         page.remove_listener("response", on_response)
     return []  # real parsing comes after we see the structure
-
-SCRAPERS = {"JIO": scrape_jio, "AIRTEL": scrape_airtel}  # add BSNL, VI the same way
 
 def upsert(rows):
     if not rows:
