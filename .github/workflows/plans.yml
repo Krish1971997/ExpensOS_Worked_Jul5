@@ -1,0 +1,19 @@
+name: Update recharge plans
+on:
+  schedule:
+    - cron: "30 20 * * *"   # daily, 02:00 IST
+  workflow_dispatch:
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install playwright requests && playwright install --with-deps chromium
+      - run: echo "event=${{ github.event_name }} cron=${{ github.event.schedule }} started=$(date -u +%FT%TZ)"
+      - run: python scraper/scrape.py
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
