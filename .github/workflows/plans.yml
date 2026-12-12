@@ -12,6 +12,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install playwright requests && playwright install --with-deps chromium
+      - run: echo "event=${{ github.event_name }} cron=${{ github.event.schedule }} started=$(date -u +%FT%TZ)"
       - run: python scraper/scrape.py
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
