@@ -232,7 +232,57 @@ def scrape_airtel(page):
         print("AIRTEL text start:", page.inner_text("body")[:1500].replace("\n", " | "))
     return list(rows.values())
 
-SCRAPERS = {"JIO": scrape_jio, "AIRTEL": scrape_airtel}  # add BSNL, VI the same way
+SCRAPERS = {"JIO": scrape_jio, "AIRTEL": scrape_airtel, "BSNL": scrape_bsnl}  # add VI the same way
+
+BSNL_URLS = [
+    "https://www.chennai.bsnl.co.in/",                    # Tamil Nadu (Chennai) circle site, lists the tariff PDFs
+    "https://calcutta.bsnl.co.in/Mobile_Prepaid_STV.php",  # HTML tariff page of another circle (structure sample)
+    "https://www.bsnl.co.in/",                             # national site, to find its plan vouchers page
+]
+
+def scrape_bsnl(page):
+    # Discovery mode: BSNL plans differ per circle and are often published as PDFs,
+    # so first log what each candidate page offers (links, tables, JSON calls)
+    # Some BSNL sites have broken certificate chains, so this context skips HTTPS checks;
+    # only public pages are read and nothing is sent
+    ctx = page.context.browser.new_context(ignore_https_errors=True)
+    bpage = ctx.new_page()
+    calls = []  # (status, url, body start) for JSON XHR/fetch responses
+
+    def on_response(resp):
+        try:
+            if resp.request.resource_type in ("xhr", "fetch") and "json" in resp.headers.get("content-type", ""):
+                calls.append((resp.status, resp.url[:140], resp.text()[:300].replace("\n", " ")))
+        except Exception:
+            pass  # some responses cannot be read (redirects, streams)
+
+    bpage.on("response", on_response)
+    try:
+        for url in BSNL_URLS:
+            calls.clear()
+            try:
+                resp = bpage.goto(url, wait_until="networkidle", timeout=60000)
+                bpage.wait_for_timeout(3000)  # let late XHR calls finish
+            except Exception as e:
+                print(f"BSNL {url} failed: {str(e)[:150]}")
+                continue
+            html = bpage.content()
+            print(f"BSNL {url} -> status {resp.status if resp else None} | title: {bpage.title()}")
+            print("BSNL html:", len(html), "chars | 'validity' count:", html.lower().count("validity"),
+                  "| <table> count:", html.lower().count("<table"))
+            print("BSNL visible text:", bpage.inner_text("body")[:600].replace("\n", " | "))
+
+            # Links that may lead to the plans (PDF tariffs, voucher pages)
+            links = bpage.eval_on_selector_all(
+                "a[href]", "els => els.map(e => [e.innerText.trim().slice(0, 50), e.href])")
+            wanted = [l for l in links if re.search(r"\.pdf|plan|voucher|tariff|prepaid|stv", l[1], re.I)]
+            for text, href in wanted[:20]:
+                print("BSNL link:", text, "->", href)
+            for status, u, body in calls[:5]:
+                print("BSNL json:", status, u, body)
+    finally:
+        ctx.close()
+    return []  # real parsing comes after we see the structure
 
 def upsert(rows):
     if not rows:
