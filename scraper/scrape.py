@@ -232,8 +232,6 @@ def scrape_airtel(page):
         print("AIRTEL text start:", page.inner_text("body")[:1500].replace("\n", " | "))
     return list(rows.values())
 
-SCRAPERS = {"JIO": scrape_jio, "AIRTEL": scrape_airtel, "BSNL": scrape_bsnl}  # add VI the same way
-
 BSNL_URLS = [
     "https://www.chennai.bsnl.co.in/",                    # Tamil Nadu (Chennai) circle site, lists the tariff PDFs
     "https://calcutta.bsnl.co.in/Mobile_Prepaid_STV.php",  # HTML tariff page of another circle (structure sample)
@@ -283,6 +281,8 @@ def scrape_bsnl(page):
     finally:
         ctx.close()
     return []  # real parsing comes after we see the structure
+
+SCRAPERS = {"JIO": scrape_jio, "AIRTEL": scrape_airtel, "BSNL": scrape_bsnl}  # add VI the same way
 
 def upsert(rows):
     if not rows:
