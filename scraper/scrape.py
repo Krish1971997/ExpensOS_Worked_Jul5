@@ -110,58 +110,127 @@ def scrape_jio(page):
             print("JIO raw:", url[:110], json.dumps(body)[:800])
     return list(rows.values())
 
-AIRTEL_URLS = [
-    "https://www.airtel.in/recharge-online",
-]
+AIRTEL_URL = "https://www.airtel.in/recharge-online"
+AIRTEL_CIRCLE = "Tamil Nadu"  # plans differ slightly per circle; the page lists circles as chips
+# Tabs to read. International Roaming and Inflight Roaming are left out on purpose, like on Jio.
+AIRTEL_TABS = ["TRAI Mandated packs", "Truly Unlimited", "Data",
+               "Talktime (top up voucher)", "Plan Vouchers"]
+AIRTEL_SKIP = {"International Roaming", "Inflight Roaming packs"}
+
+_PRICE_RE = re.compile(r"^₹\s?([\d,]+)$")
+_VALIDITY_RE = re.compile(r"^(\d+)\s*(day|days|month|months|year|years)$", re.I)
+_MORE_RE = re.compile(r"^\+\d+\s*More$", re.I)
+
+def _airtel_days(text):
+    m = _VALIDITY_RE.match(text.strip())
+    if not m:
+        return 0
+    n, unit = int(m.group(1)), m.group(2).lower()
+    if unit.startswith("month"):
+        return n * 30  # "1 Month" is treated as 30 days for the per-day price
+    if unit.startswith("year"):
+        return n * 365
+    return n
+
+def _parse_airtel_text(text, default_cat, known_cats):
+    # The API payload is encrypted, so the plans are read from the rendered page text.
+    # Card layout seen on the page: price, description lines, "<validity value>", "validity",
+    # "Additional Benefit(s)", extra benefits, price again (button), "+N More".
+    lines = [l.strip() for l in text.splitlines() if l.strip()]
+
+    # Category headings; the row of tab labels at the top is skipped because each label is
+    # followed by another label, while a real section heading is followed by a price
+    cat_at, cat = [], default_cat
+    for i, line in enumerate(lines):
+        nxt = lines[i + 1] if i + 1 < len(lines) else ""
+        if line in known_cats and nxt not in known_cats:
+            cat = line
+        cat_at.append(cat)
+
+    rows = []
+    for v, line in enumerate(lines):
+        if line.lower() != "validity" or v < 2:
+            continue
+        # Walk back to the price line that starts this card
+        p = v - 2
+        while p >= 0 and not _PRICE_RE.match(lines[p]):
+            p -= 1
+        if p < 0:
+            continue
+        desc = lines[p + 1:v - 1]  # e.g. calls line + data line
+        extra = []
+        for j in range(v + 1, len(lines)):
+            if _PRICE_RE.match(lines[j]) or _MORE_RE.match(lines[j]):
+                break
+            if lines[j].lower().startswith("additional benefit"):
+                continue
+            extra.append(lines[j])
+        data_info = ""
+        for d in desc:
+            if re.search(r"\d\s*(GB|MB)|5G|data", d, re.I) and "call" not in d.lower():
+                data_info = d
+                break
+        rows.append({
+            "operator": "AIRTEL",
+            "price": int(_PRICE_RE.match(lines[p]).group(1).replace(",", "")),
+            "validity_days": _airtel_days(lines[v - 1]),
+            "data_info": data_info,  # empty string, not NULL (see the Jio rows)
+            "benefits": ", ".join(desc + extra),
+            "category": cat_at[p],
+        })
+    return rows
 
 def scrape_airtel(page):
-    # Discovery v2: the plan pages made no plan-like JSON calls, so log ALL XHR/fetch calls,
-    # the visible text, and whether the plan data is already inside the HTML
-    calls = []  # (status, method, content-type, size, url, body) for every XHR/fetch response
+    api_calls = []  # packs API URLs, logged to see which circleId the page used
 
-    def on_response(resp):
-        try:
-            if resp.request.resource_type not in ("xhr", "fetch"):
-                return
-            body = resp.text()
-            calls.append((resp.status, resp.request.method,
-                          resp.headers.get("content-type", "")[:30], len(body), resp.url, body))
-        except Exception:
-            pass  # some responses cannot be read (redirects, streams)
+    def on_request(req):
+        if "get/combined/packs" in req.url:
+            api_calls.append(req.url)
 
-    def report(label):
-        print(f"AIRTEL [{label}] xhr/fetch calls: {len(calls)}")
-        for status, method, ctype, size, url, body in calls[:40]:
-            print(f"   {status} {method} {ctype} {size}b {url[:140]}")
-            # Print the start of anything that smells like plan data
-            if any(k in url.lower() for k in ("plan", "pack", "recharge", "browse", "offer")):
-                print("      body:", body[:500].replace("\n", " "))
-        calls.clear()
+    known = set(AIRTEL_TABS) | AIRTEL_SKIP
+    rows = {}
 
-    page.on("response", on_response)
+    def collect(default_cat):
+        found = _parse_airtel_text(page.inner_text("body"), default_cat, known)
+        new = 0
+        for r in found:
+            if r["category"] in AIRTEL_SKIP:
+                continue
+            key = (r["price"], r["validity_days"], r["data_info"])
+            if key not in rows:  # the same card can show up in several tabs
+                rows[key] = r
+                new += 1
+        print(f"AIRTEL [{default_cat}]: parsed {len(found)} cards, {new} new")
+
+    page.on("request", on_request)
     try:
-        for url in AIRTEL_URLS:
-            resp = page.goto(url, wait_until="networkidle", timeout=60000)
-            page.wait_for_timeout(5000)  # let late XHR calls finish
-            html = page.content()
-            print(f"AIRTEL {url} -> status {resp.status if resp else None} | title: {page.title()}")
-            print("AIRTEL html:", len(html), "chars | has __NEXT_DATA__:", "__NEXT_DATA__" in html,
-                  "| 'validity' count:", html.lower().count("validity"))
-            print("AIRTEL visible text:", page.inner_text("body")[:800].replace("\n", " | "))
-            report("on load")
+        page.goto(AIRTEL_URL, wait_until="networkidle", timeout=60000)
+        page.wait_for_timeout(4000)
+        try:
+            page.get_by_text(AIRTEL_CIRCLE, exact=True).first.click(timeout=5000)
+            page.wait_for_timeout(4000)
+        except Exception as e:
+            print("AIRTEL circle click failed:", str(e)[:120])
+        print("AIRTEL packs API calls:", [u.split("?")[-1] for u in api_calls])
 
-            # Plans may only load after clicking "Browse plans"
+        collect(AIRTEL_TABS[0])
+        for tab in AIRTEL_TABS:
             try:
-                page.get_by_text(re.compile(r"browse\s*plans", re.I)).first.click(timeout=5000)
-                page.wait_for_timeout(5000)
-                print("AIRTEL visible text after click:",
-                      page.inner_text("body")[:800].replace("\n", " | "))
-                report("after Browse plans click")
+                page.get_by_text(tab, exact=True).first.click(timeout=5000)
+                page.wait_for_timeout(2500)
+                collect(tab)
             except Exception as e:
-                print("AIRTEL no 'Browse plans' click possible:", str(e)[:120])
+                print(f"AIRTEL tab '{tab}' failed:", str(e)[:100])
     finally:
-        page.remove_listener("response", on_response)
-    return []  # real parsing comes after we see the structure
+        page.remove_listener("request", on_request)
+
+    by_cat = collections.Counter(r["category"] for r in rows.values())
+    print("AIRTEL per category:", dict(by_cat))
+    for r in list(rows.values())[:3]:
+        print("AIRTEL sample:", r)  # check these against the live page
+    if not rows:
+        print("AIRTEL text start:", page.inner_text("body")[:1500].replace("\n", " | "))
+    return list(rows.values())
 
 SCRAPERS = {"JIO": scrape_jio, "AIRTEL": scrape_airtel}  # add BSNL, VI the same way
 
