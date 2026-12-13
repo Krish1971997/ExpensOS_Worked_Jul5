@@ -1,19 +1,29 @@
 package com.expenseos.ui;
 
+import android.app.AlertDialog;
 import android.app.DatePickerDialog;
+import android.content.Intent;
 import android.graphics.Color;
 import android.os.Bundle;
+import android.view.Gravity;
 import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 
 import com.expenseos.R;
+import com.expenseos.adapter.TransactionAdapter;
 import com.expenseos.dao.CashBookDao;
 import com.expenseos.dao.TransactionDao;
 import com.expenseos.model.CashBook;
 import com.expenseos.model.DailyExpense;
+import com.expenseos.model.Transaction;
 import com.github.mikephil.charting.charts.CombinedChart;
 import com.github.mikephil.charting.components.Legend;
 import com.github.mikephil.charting.components.XAxis;
@@ -32,6 +42,7 @@ import com.github.mikephil.charting.listener.OnChartValueSelectedListener;
 import java.text.NumberFormat;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.TemporalAdjusters;
@@ -85,10 +96,19 @@ public class ExpenseChartsActivity extends AppCompatActivity {
     private String curLegend = "";
     private String prevLegend = "";
 
-    // Credit Card book "<Month> Credit Card": which month's name holds that month's spend?
-    // 0 = same month name. If Aug spend lives in "September 2026 Credit Card", set to 1.
-    private static final int CC_MONTH_OFFSET = 0;
-    private static final String BOOKS_NOTE = "Main · Expense · Food · Credit Card";
+    // Credit Card book is named 2 months after the spend month
+    // (August spend lives in "October 2026 Credit Card").
+    private static final int CC_MONTH_OFFSET = 2;
+    private String BOOKS_NOTE = "Main books";
+    private String bookSuffix = "";   // "" (main) | "Expense" | "Food" | "Credit Card"
+    private LocalDate baseAnchor;     // period of the opened cashbook
+    private TextView chipThis, chipLast, chipPick, tvFooterNote;
+    private View cardDayTxns;
+    private TextView tvDayTxnsTitle;
+    private RecyclerView rvDayTxns;
+    private TransactionAdapter dayAdapter;
+    private LocalDate selectedDay;   // day whose transactions are currently listed
+    private ScrollView scrollCharts;
 
     private int cPrimary, cPrimaryLight, cOrange, cText, cMuted, cGrid, cDanger, cSuccess;
 
@@ -138,6 +158,34 @@ public class ExpenseChartsActivity extends AppCompatActivity {
         findViewById(R.id.btnNextPeriod).setOnClickListener(v -> shift(1));
         tvPeriodTitle.setOnClickListener(v -> pickDate());
         anchor = initialAnchor();
+        baseAnchor = anchor;
+
+        chipThis = findViewById(R.id.chipThis);
+        chipLast = findViewById(R.id.chipLast);
+        chipPick = findViewById(R.id.chipPick);
+        tvFooterNote = findViewById(R.id.tvFooterNote);
+        cardDayTxns = findViewById(R.id.cardDayTxns);
+        tvDayTxnsTitle = findViewById(R.id.tvDayTxnsTitle);
+        rvDayTxns = findViewById(R.id.rvDayTxns);
+        rvDayTxns.setLayoutManager(new LinearLayoutManager(this));
+        rvDayTxns.setNestedScrollingEnabled(false);   // outer ScrollView handles scrolling
+        dayAdapter = new TransactionAdapter(this, new ArrayList<>(),
+                txn -> {                       // long press -> options
+                    dayAdapter.clearSelection();
+                    showTxnOptions(txn);
+                },
+                this::openTransaction);        // tap -> details
+        rvDayTxns.setAdapter(dayAdapter);
+        scrollCharts = findViewById(R.id.scrollCharts);
+        chipThis.setOnClickListener(v -> {
+            anchor = baseAnchor;
+            reload();
+        });
+        chipLast.setOnClickListener(v -> {
+            anchor = stepBack(baseAnchor);
+            reload();
+        });
+        chipPick.setOnClickListener(v -> pickDate());
 
         setupChart();
         reload();
@@ -147,7 +195,7 @@ public class ExpenseChartsActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         // Transactions may have been added/edited while this screen was in the back stack.
-        reload();
+        reloadKeepingDay();
     }
 
     private void setMode(int m) {
@@ -158,18 +206,25 @@ public class ExpenseChartsActivity extends AppCompatActivity {
 
     // Anchor = month of the OPEN cashbook ("August 2026", "August 2026 Food" -> Aug 2026).
     private LocalDate initialAnchor() {
-        YearMonth bm;
+        YearMonth bm = YearMonth.now();
+        bookSuffix = "";
         try {
             String n = com.expenseos.util.AppConfig.get(this).getActiveBookName();
             java.util.regex.Matcher m = java.util.regex.Pattern
-                    .compile("^\\s*([A-Za-z]+\\s+\\d{4})").matcher(n == null ? "" : n);
-            bm = m.find()
-                    ? YearMonth.parse(m.group(1).replaceAll("\\s+", " "),
-                    DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH))
-                    : YearMonth.now();
+                    .compile("^\\s*([A-Za-z]+\\s+\\d{4})\\s*(.*?)\\s*$").matcher(n == null ? "" : n);
+            if (m.find()) {
+                bm = YearMonth.parse(m.group(1).replaceAll("\\s+", " "),
+                        DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH));
+                bookSuffix = m.group(2) == null ? "" : m.group(2).trim();
+            }
         } catch (Exception e) {
             bm = YearMonth.now();
+            bookSuffix = "";
         }
+        // Credit Card book month = spend month + 2, so go back 2 months to the spend month
+        bm = bm.minusMonths(monthOffset());
+        BOOKS_NOTE = bookSuffix.isEmpty() ? "Main books"
+                : bookSuffix + " books" + (monthOffset() > 0 ? " (month - " + monthOffset() + ")" : "");
         LocalDate t = LocalDate.now();
         YearMonth nowYm = YearMonth.from(t);
         if (bm.equals(nowYm)) return t;                       // current month -> today based
@@ -177,7 +232,7 @@ public class ExpenseChartsActivity extends AppCompatActivity {
     }
 
     private void shift(int dir) {
-        if (mode == MODE_DAILY) anchor = anchor.plusDays(30L * dir);
+        if (mode == MODE_DAILY) anchor = anchor.plusWeeks(dir);
         else if (mode == MODE_WEEK) anchor = anchor.plusWeeks(dir);
         else anchor = anchor.plusMonths(dir);
         reload();
@@ -195,16 +250,14 @@ public class ExpenseChartsActivity extends AppCompatActivity {
         DateTimeFormatter mf = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH);
         List<String> names = new ArrayList<>();
         for (YearMonth m = YearMonth.from(from); !m.isAfter(YearMonth.from(to)); m = m.plusMonths(1)) {
-            String base = m.format(mf);
-            names.add(base);
-            names.add(base + " Expense");
-            names.add(base + " Food");
-            names.add(m.plusMonths(CC_MONTH_OFFSET).format(mf) + " Credit Card");
+            // Only the SAME book type as the opened cashbook (Credit Card: month + 2)
+            String base = m.plusMonths(monthOffset()).format(mf);
+            names.add(bookSuffix.isEmpty() ? base : base + " " + bookSuffix);
         }
         List<Integer> ids = new ArrayList<>();
         for (CashBook b : allBooks) {
             if (b.getName() == null) continue;
-            String bn = b.getName().trim();
+            String bn = b.getName().trim().replaceAll("\\s+", " ");
             for (String n : names) {
                 if (n.equalsIgnoreCase(bn)) {
                     ids.add(b.getId());
@@ -221,9 +274,20 @@ public class ExpenseChartsActivity extends AppCompatActivity {
 
     private void reload() {
         styleChips();
+        styleQuickChips();
         loadData();
+        tvFooterNote.setText("Expenses only · " + BOOKS_NOTE + " of the opened cashbook");
         render();
         tvSelected.setText("Tap a bar to see that day's details");
+        cardDayTxns.setVisibility(View.GONE);
+        selectedDay = null;
+    }
+
+    // Reloads the chart and re-lists the day that was open (after edit/delete/duplicate).
+    private void reloadKeepingDay() {
+        LocalDate keep = selectedDay;
+        reload();
+        if (keep != null) showDayTransactions(keep);
     }
 
     private void styleChips() {
@@ -275,7 +339,7 @@ public class ExpenseChartsActivity extends AppCompatActivity {
             tvRangeSub.setText("30 days · " + BOOKS_NOTE);
             tvSummaryLabel.setText("30-day spend");
             tvChartTitle.setText("Daily expenses");
-            tvChartSub.setText("Bars = day spend · Orange line = running total");
+            tvChartSub.setText("Latest week shown · swipe left for earlier days · Orange line = running total");
 
         } else if (mode == MODE_WEEK) {
             LocalDate monday = anchor.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
@@ -454,6 +518,7 @@ public class ExpenseChartsActivity extends AppCompatActivity {
         chart.clear();
         chart.setData(data);
         chart.notifyDataSetChanged();
+        applyDefaultZoom();
         chart.invalidate();
     }
 
@@ -571,17 +636,28 @@ public class ExpenseChartsActivity extends AppCompatActivity {
                 if (e == null) return;
                 int i = Math.round(e.getX());
                 if (i < 0 || i >= cur.length || i >= fullLabels.size()) return;
+                // dataset 1 = previous-period bar (light blue)
+                boolean isPrev = comparing && h != null && h.getDataSetIndex() == 1;
+                LocalDate day = dateFor(i, isPrev);
                 StringBuilder sb = new StringBuilder();
-                sb.append(fullLabels.get(i))
-                        .append("  ·  ").append(money(cur[i]))
-                        .append("  ·  ").append(curCount[i]).append(" txn");
-                if (comparing) sb.append("     |     prev: ").append(money(prev[i]));
+                if (isPrev) {
+                    sb.append(day == null ? "—" : day.format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)))
+                            .append("  ·  ").append(money(prev[i])).append("  ·  previous period");
+                } else {
+                    sb.append(fullLabels.get(i))
+                            .append("  ·  ").append(money(cur[i]))
+                            .append("  ·  ").append(curCount[i]).append(" txn");
+                    if (comparing) sb.append("     |     prev: ").append(money(prev[i]));
+                }
                 tvSelected.setText(sb.toString());
+                showDayTransactions(day);
             }
 
             @Override
             public void onNothingSelected() {
                 tvSelected.setText("Tap a bar to see that day's details");
+                cardDayTxns.setVisibility(View.GONE);
+                selectedDay = null;
             }
         });
     }
@@ -605,5 +681,179 @@ public class ExpenseChartsActivity extends AppCompatActivity {
         String s = String.format(Locale.US, "%.1f", d);
         if (s.endsWith(".0")) s = s.substring(0, s.length() - 2);
         return s;
+    }
+
+    private LocalDate stepBack(LocalDate d) {
+        return mode == MODE_MONTH ? d.minusMonths(1) : d.minusWeeks(1);
+    }
+
+    // Credit Card books are named (spend month + 2); other types use the same month.
+    private int monthOffset() {
+        return "credit card".equalsIgnoreCase(bookSuffix) ? CC_MONTH_OFFSET : 0;
+    }
+
+    private void styleQuickChips() {
+        boolean m = mode == MODE_MONTH;
+        chipThis.setText(m ? "This month" : "This week");
+        chipLast.setText(m ? "Last month" : "Last week");
+        chipPick.setText("📅 Pick date");
+    }
+
+    // Daily view: show the latest 7 days zoomed in; swipe left for earlier days.
+    private void applyDefaultZoom() {
+        int n = cur.length;
+        if (mode != MODE_DAILY || n <= 7) return;
+        float range = chart.getXAxis().mAxisRange;
+        if (range <= 0f) return;
+        chart.zoom(range / 7.2f, 1f, n - 1, 0f);
+        chart.moveViewToX(n);
+    }
+
+    // Date of bar i (current or previous period).
+    private LocalDate dateFor(int i, boolean previous) {
+        if (periodStart == null) return null;
+        if (!previous) return periodStart.plusDays(i);
+        if (mode == MODE_WEEK) return periodStart.minusDays(7).plusDays(i);
+        if (mode == MODE_MONTH) {
+            YearMonth pym = YearMonth.from(periodStart).minusMonths(1);
+            return i < pym.lengthOfMonth() ? pym.atDay(i + 1) : null;
+        }
+        return null;
+    }
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    // Lists every expense of the tapped day (same cashbook type only).
+    // Lists every expense of the tapped day (same cashbook type only).
+    private void showDayTransactions(LocalDate day) {
+        if (day == null) {
+            selectedDay = null;
+            cardDayTxns.setVisibility(View.GONE);
+            return;
+        }
+        selectedDay = day;
+        List<Transaction> list = new TransactionDao(this).expensesOnDate(day, bookIdsFor(day, day));
+        double total = 0;
+        for (Transaction t : list) {
+            if (t.getAmount() != null) total += t.getAmount().doubleValue();
+        }
+        tvDayTxnsTitle.setText(day.format(DateTimeFormatter.ofPattern("EEEE, d MMM yyyy", Locale.ENGLISH))
+                + "  ·  " + list.size() + " txn  ·  " + money(total));
+        dayAdapter.clearSelection();
+        dayAdapter.setData(list);
+        cardDayTxns.setVisibility(View.VISIBLE);
+        scrollCharts.post(() -> scrollCharts.smoothScrollTo(0, cardDayTxns.getTop()));
+    }
+
+    private void openTransaction(Transaction txn) {
+        Intent i = new Intent(this, EntryDetailActivity.class);
+        i.putExtra("txnId", txn.getId());
+        startActivity(i);
+    }
+
+    // Long press: Edit / Duplicate / Delete (same as the Transactions screen)
+    private void showTxnOptions(Transaction txn) {
+        String[] opts = {"✏ Edit", "📋 Duplicate", "🗑 Delete"};
+        new AlertDialog.Builder(this)
+                .setTitle("Transaction #" + txn.getId())
+                .setItems(opts, (d, which) -> {
+                    switch (which) {
+                        case 0 -> {
+                            Intent i = new Intent(this, TransactionEntryActivity.class);
+                            i.putExtra("txnId", txn.getId());
+                            startActivity(i);
+                        }
+                        case 1 -> showDuplicateDialog(txn);
+                        case 2 -> confirmDelete(txn);
+                    }
+                })
+                .show();
+    }
+
+    private void showDuplicateDialog(Transaction txn) {
+        String[] opts = {"Copy with today's date", "Copy with original date"};
+        new AlertDialog.Builder(this)
+                .setTitle("📋 Duplicate")
+                .setItems(opts, (d, which) -> {
+                    Transaction dup = new Transaction();
+                    dup.setType(txn.getType());
+                    dup.setDateTime(which == 0 ? LocalDateTime.now() : txn.getDateTime());
+                    dup.setAmount(txn.getAmount());
+                    dup.setCategoryId(txn.getCategoryId());
+                    dup.setSubCategoryId(txn.getSubCategoryId());
+                    dup.setNote(txn.getNote());
+                    dup.setBookId(txn.getBookId());
+                    long newId = new TransactionDao(this).insert(dup);
+                    Toast.makeText(this, "Duplicated! #" + newId, Toast.LENGTH_SHORT).show();
+                    reloadKeepingDay();
+                })
+                .show();
+    }
+
+    private void confirmDelete(Transaction txn) {
+        new AlertDialog.Builder(this)
+                .setTitle("Delete Transaction")
+                .setMessage("Delete ₹" + txn.getAmount() + " " + txn.getType().name() + "?")
+                .setPositiveButton("Delete", (d, w) -> {
+                    new TransactionDao(this).delete(txn.getId());
+                    Toast.makeText(this, "Deleted", Toast.LENGTH_SHORT).show();
+                    reloadKeepingDay();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private View buildTxnRow(Transaction t) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(4), dp(10), dp(4), dp(10));
+
+        LinearLayout left = new LinearLayout(this);
+        left.setOrientation(LinearLayout.VERTICAL);
+        row.addView(left, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        String cat = t.getCategoryName() == null ? "Uncategorised" : t.getCategoryName();
+        String sub = t.getSubCategoryName();
+        if (sub != null && !sub.isEmpty()) cat += " · " + sub;
+        TextView tvCat = new TextView(this);
+        tvCat.setText(cat);
+        tvCat.setTextColor(cText);
+        tvCat.setTextSize(13f);
+        tvCat.setTypeface(null, android.graphics.Typeface.BOLD);
+        left.addView(tvCat);
+
+        String note = t.getNote();
+        if (note != null && !note.trim().isEmpty()) {
+            TextView tvNote = new TextView(this);
+            tvNote.setText(note.trim());
+            tvNote.setTextColor(cMuted);
+            tvNote.setTextSize(11f);
+            tvNote.setMaxLines(2);
+            left.addView(tvNote);
+        }
+
+        StringBuilder meta = new StringBuilder();
+        if (t.getDateTime() != null) {
+            meta.append(t.getDateTime().format(DateTimeFormatter.ofPattern("hh:mm a", Locale.ENGLISH)));
+        }
+        String pay = t.getPaymentType();
+        if (pay != null && !pay.isEmpty()) meta.append(meta.length() > 0 ? " · " : "").append(pay);
+        TextView tvMeta = new TextView(this);
+        tvMeta.setText(meta.toString());
+        tvMeta.setTextColor(cMuted);
+        tvMeta.setTextSize(10f);
+        left.addView(tvMeta);
+
+        TextView tvAmt = new TextView(this);
+        tvAmt.setText(money(t.getAmount() == null ? 0 : t.getAmount().doubleValue()));
+        tvAmt.setTextColor(cText);
+        tvAmt.setTextSize(14f);
+        tvAmt.setTypeface(null, android.graphics.Typeface.BOLD);
+        row.addView(tvAmt);
+        return row;
     }
 }

@@ -546,6 +546,27 @@ public class TransactionDao {
         return rows;
     }
 
+    // All EXPENSE rows of one calendar day, limited to the given books (newest first).
+    public List<Transaction> expensesOnDate(java.time.LocalDate day, List<Integer> bookIds) {
+        List<Transaction> list = new ArrayList<>();
+        if (day == null || bookIds == null || bookIds.isEmpty()) return list;
+        StringBuilder sql = new StringBuilder(baseSelect())
+                .append(" WHERE t.type = 'EXPENSE' AND date(t.txn_datetime) = ? AND t.book_id IN (");
+        List<String> args = new ArrayList<>();
+        args.add(day.toString());
+        for (int i = 0; i < bookIds.size(); i++) {
+            sql.append(i > 0 ? ",?" : "?");
+            args.add(String.valueOf(bookIds.get(i)));
+        }
+        sql.append(") ORDER BY t.txn_datetime DESC, t.id DESC");
+        try (Cursor c = db.rawQuery(sql.toString(), args.toArray(new String[0]))) {
+            while (c.moveToNext()) list.add(mapRow(c));
+        } catch (Exception e) {
+            Log.i(TAG, "expensesOnDate(); --> " + e.getMessage());
+        }
+        return list;
+    }
+
     // ── Category breakdown for a specific month ──────
     public List<Map<String, Object>> categoryBreakdownByMonth(String type, int year, int month, Integer bookId) {
         List<String> params = new ArrayList<>();
