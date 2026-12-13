@@ -120,6 +120,7 @@ AIRTEL_SKIP = {"International Roaming", "Inflight Roaming packs"}
 _PRICE_RE = re.compile(r"^₹\s?([\d,]+)$")
 _VALIDITY_RE = re.compile(r"^(\d+)\s*(day|days|month|months|year|years)$", re.I)
 _MORE_RE = re.compile(r"^\+\d+\s*More$", re.I)
+_AIRTEL_LABELS = {"data", "validity"}  # bare label lines on the cards, not plan details
 
 def _airtel_days(text):
     m = _VALIDITY_RE.match(text.strip())
@@ -165,9 +166,14 @@ def _parse_airtel_text(text, default_cat, known_cats):
             if lines[j].lower().startswith("additional benefit"):
                 continue
             extra.append(lines[j])
+        # Bare labels such as "data" are page decoration, not benefits
+        desc = [d for d in desc if d.lower() not in _AIRTEL_LABELS]
+        extra = [e for e in extra if e.lower() not in _AIRTEL_LABELS]
         data_info = ""
         for d in desc:
-            if re.search(r"\d\s*(GB|MB)|5G|data", d, re.I) and "call" not in d.lower():
+            # A real data line has a size ("25GB", "2.5GB/day") or says unlimited 5G / data;
+            # calls lines never count
+            if re.search(r"\d\s*(GB|MB)|unlimited\s+(5G|data)", d, re.I) and "call" not in d.lower():
                 data_info = d
                 break
         rows.append({
@@ -180,6 +186,35 @@ def _parse_airtel_text(text, default_cat, known_cats):
         })
     return rows
 
+def _airtel_click(page, text):
+    # Tries several locators; chips and tabs can sit inside horizontally scrolled rows
+    candidates = [
+        page.get_by_text(text, exact=True).first,
+        page.get_by_role("button", name=text).first,
+        page.get_by_role("tab", name=text).first,
+    ]
+    for loc in candidates:
+        try:
+            loc.scroll_into_view_if_needed(timeout=3000)
+            loc.click(timeout=4000, force=True)
+            return True
+        except Exception:
+            continue
+    return False
+
+def _airtel_scroll_collect(page, collect):
+    # Cards may be added lazily or virtualized while scrolling, so the page text is read after every step
+    y = 0
+    for _ in range(80):
+        page.evaluate("y => window.scrollTo(0, y)", y)
+        page.wait_for_timeout(600)
+        collect()
+        height = page.evaluate("document.body.scrollHeight")
+        if y + 720 >= height:  # 720 = default viewport height, so this is the bottom
+            break
+        y += 600  # smaller than the viewport, so no card is skipped between steps
+    page.evaluate("window.scrollTo(0, 0)")
+
 def scrape_airtel(page):
     api_calls = []  # packs API URLs, logged to see which circleId the page used
 
@@ -189,38 +224,48 @@ def scrape_airtel(page):
 
     known = set(AIRTEL_TABS) | AIRTEL_SKIP
     rows = {}
+    state = {"cat": AIRTEL_TABS[0]}
 
-    def collect(default_cat):
-        found = _parse_airtel_text(page.inner_text("body"), default_cat, known)
-        new = 0
+    def collect():
+        found = _parse_airtel_text(page.inner_text("body"), state["cat"], known)
         for r in found:
             if r["category"] in AIRTEL_SKIP:
                 continue
             key = (r["price"], r["validity_days"], r["data_info"])
-            if key not in rows:  # the same card can show up in several tabs
-                rows[key] = r
-                new += 1
-        print(f"AIRTEL [{default_cat}]: parsed {len(found)} cards, {new} new")
+            rows.setdefault(key, r)  # the same card can show up in several sections
+        if found:
+            state["cat"] = found[-1]["category"]  # carry the section over to the next scroll step
 
     page.on("request", on_request)
     try:
         page.goto(AIRTEL_URL, wait_until="networkidle", timeout=60000)
         page.wait_for_timeout(4000)
-        try:
-            page.get_by_text(AIRTEL_CIRCLE, exact=True).first.click(timeout=5000)
-            page.wait_for_timeout(4000)
-        except Exception as e:
-            print("AIRTEL circle click failed:", str(e)[:120])
+
+        if _airtel_click(page, AIRTEL_CIRCLE):
+            page.wait_for_timeout(5000)  # the packs API is called again for the new circle
+        else:
+            print("AIRTEL circle click failed; chip html:", page.evaluate(
+                """name => {
+                    const el = [...document.querySelectorAll('*')]
+                        .find(e => e.children.length === 0 && e.textContent.trim() === name);
+                    return el ? el.parentElement.outerHTML.slice(0, 400) : 'not found';
+                }""", AIRTEL_CIRCLE))
         print("AIRTEL packs API calls:", [u.split("?")[-1] for u in api_calls])
 
-        collect(AIRTEL_TABS[0])
+        _airtel_scroll_collect(page, collect)
+
+        # A section that is still empty may render its cards only after its tab is opened
         for tab in AIRTEL_TABS:
-            try:
-                page.get_by_text(tab, exact=True).first.click(timeout=5000)
+            if any(r["category"] == tab for r in rows.values()):
+                continue
+            if _airtel_click(page, tab):
                 page.wait_for_timeout(2500)
-                collect(tab)
-            except Exception as e:
-                print(f"AIRTEL tab '{tab}' failed:", str(e)[:100])
+                _airtel_scroll_collect(page, collect)
+            if not any(r["category"] == tab for r in rows.values()):
+                lines = [l.strip() for l in page.inner_text("body").splitlines() if l.strip()]
+                at = [i for i, l in enumerate(lines) if l == tab]
+                print(f"AIRTEL section '{tab}' is empty; text after its heading:",
+                      " | ".join(lines[at[-1] + 1:at[-1] + 25]) if at else "heading not found")
     finally:
         page.remove_listener("request", on_request)
 
@@ -228,6 +273,9 @@ def scrape_airtel(page):
     print("AIRTEL per category:", dict(by_cat))
     for r in list(rows.values())[:3]:
         print("AIRTEL sample:", r)  # check these against the live page
+    no_data = [r for r in rows.values() if not r["data_info"]]
+    print(f"AIRTEL plans without data_info: {len(no_data)}, e.g.",
+          [(r["price"], r["benefits"][:60]) for r in no_data[:3]])
     if not rows:
         print("AIRTEL text start:", page.inner_text("body")[:1500].replace("\n", " | "))
     return list(rows.values())
@@ -235,14 +283,31 @@ def scrape_airtel(page):
 BSNL_URLS = [
     "https://www.chennai.bsnl.co.in/",                    # Tamil Nadu (Chennai) circle site, lists the tariff PDFs
     "https://calcutta.bsnl.co.in/Mobile_Prepaid_STV.php",  # HTML tariff page of another circle (structure sample)
-    "https://www.bsnl.co.in/",                             # national site, to find its plan vouchers page
+        "https://www.bsnl.co.in/",                             # national site, to find its plan vouchers page
 ]
+
+# Tariff PDFs published by the Chennai circle (found by search; the file name carries the date)
+BSNL_PDFS = [
+    "https://www.chennai.bsnl.co.in/mobile_tarrifs/Plan_Vouchers_24_07_2025.pdf",
+]
+
+def _bsnl_probe(url):
+    # Plain HTTP request without a browser: tells a blocked/unreachable server apart from a slow page
+    try:
+        r = requests.get(url, timeout=20, verify=False, headers={"User-Agent": "Mozilla/5.0"})
+        print(f"BSNL probe {url} -> {r.status_code} | {len(r.content)} bytes"
+              f" | type: {r.headers.get('content-type', '')[:40]}")
+    except Exception as e:
+        print(f"BSNL probe {url} failed: {type(e).__name__}: {str(e)[:120]}")
 
 def scrape_bsnl(page):
     # Discovery mode: BSNL plans differ per circle and are often published as PDFs,
     # so first log what each candidate page offers (links, tables, JSON calls)
     # Some BSNL sites have broken certificate chains, so this context skips HTTPS checks;
     # only public pages are read and nothing is sent
+    for url in BSNL_URLS + BSNL_PDFS:
+        _bsnl_probe(url)  # plain HTTP check, no browser
+
     ctx = page.context.browser.new_context(ignore_https_errors=True)
     bpage = ctx.new_page()
     calls = []  # (status, url, body start) for JSON XHR/fetch responses
@@ -259,8 +324,9 @@ def scrape_bsnl(page):
         for url in BSNL_URLS:
             calls.clear()
             try:
-                resp = bpage.goto(url, wait_until="networkidle", timeout=60000)
-                bpage.wait_for_timeout(3000)  # let late XHR calls finish
+                # BSNL pages may never reach "networkidle" (the 60 s timeouts), so only wait for the DOM
+                resp = bpage.goto(url, wait_until="domcontentloaded", timeout=30000)
+                bpage.wait_for_timeout(5000)  # let late XHR calls finish
             except Exception as e:
                 print(f"BSNL {url} failed: {str(e)[:150]}")
                 continue
