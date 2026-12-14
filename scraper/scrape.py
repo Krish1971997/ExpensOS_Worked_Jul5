@@ -284,26 +284,25 @@ BSNL_URL = "https://rechargeplaninfo.in/prepaid/bsnl/tamil-nadu"
 # International roaming, IVR / astrology and SMS packs are not regular recharges (same idea as the Jio skip list)
 BSNL_SKIP = SKIP_CATEGORIES | {"VAS", "SMS Pack", "Special"}
 
-# Runs inside the page: finds every plan card and returns its link, name and visible text
-_BSNL_CARDS_JS = r"""() => {
-  const byHref = new Map();
-  for (const a of document.querySelectorAll('a[href*="/plan/"]')) {
-    if (!byHref.has(a.href)) byHref.set(a.href, a);
-  }
-  const out = [];
-  for (const [href, a] of byHref) {
-    // Grow from the plan link up to the largest element that still holds only this plan's links
-    let card = a;
-    while (card.parentElement) {
-      const p = card.parentElement;
-      const hrefs = new Set([...p.querySelectorAll('a[href*="/plan/"]')].map(x => x.href));
-      if (hrefs.size > 1) break;
-      card = p;
-    }
-    out.push({href: href, name: a.textContent.trim().replace(/\s+/g, ' '), text: card.innerText});
-  }
-  return out;
-}"""
+# Runs inside the page: one dict per plan card, read with the page's own class names
+_BSNL_CARDS_JS = r"""() => [...document.querySelectorAll('article.plan-card')].map(card => {
+  const txt = sel => {
+    const e = card.querySelector(sel);
+    return e ? e.textContent.replace(/\s+/g, ' ').trim() : '';
+  };
+  // The three feature rows are always in this order: data, calls, SMS
+  const feats = [...card.querySelectorAll('.plan-features .plan-feature span')]
+    .map(e => e.textContent.replace(/\s+/g, ' ').trim());
+  return {
+    name: txt('.plan-name'),          // e.g. "₹105 Data Plan"
+    price: txt('.plan-price strong'), // e.g. "1,499"
+    validity: txt('.plan-validity span'),  // "7 Days", "1 Month" or "NA"
+    data: feats[0] || '',
+    calls: feats[1] || '',
+    sms: feats[2] || '',
+    desc: txt('.plan-description'),
+  };
+})"""
 
 def _bsnl_category(name):
     n = name.lower()
@@ -331,40 +330,27 @@ def _bsnl_days(text):
         return 0  # "NA" (top-ups have no validity)
     return int(m.group(1)) * (30 if m.group(2).lower() == "month" else 1)  # "1 Month" counted as 30 days
 
-def _parse_bsnl_card(card):
-    # The price comes from the link (".../plan/105-data-plan-tamil-nadu"), the rest from the card text.
-    # Card text order: price, validity, plan name, data, calls, SMS, description, validity, "View Plan Details"
-    m = re.match(r"(\d+)", card["href"].rstrip("/").split("/")[-1])
-    if not m:
-        return None
-    lines = [l.strip() for l in card["text"].splitlines() if l.strip()]
-    t = next((i for i, l in enumerate(lines) if l == card["name"]), None)
-    if t is None:
-        t = next((i for i, l in enumerate(lines) if card["name"] in l), None)
-    if t is None:
+def _parse_bsnl_card(c):
+    price = int(re.sub(r"\D", "", c["price"]) or 0)  # "1,499" -> 1499
+    if price <= 0:
         return None
 
-    after = lines[t + 1:]
-    data, calls, sms = (after + ["", "", ""])[:3]
-    desc = after[3] if len(after) > 3 else ""
+    desc = c["desc"]
     if desc.endswith("..."):  # the list view cuts long descriptions
         desc = desc[:-3]
         desc = desc[:desc.rfind(".") + 1]  # keep complete sentences only
 
-    # First line that is only a validity, e.g. "30 Days", "1 Month"
-    validity = next((_bsnl_days(l) for l in lines
-                     if re.fullmatch(r"\d+\s*(days?|months?)", l, re.I)), 0)
-    parts = [x for x in (calls, sms) if x and not x.lower().startswith("no ")]
+    # "No Calling" / "No SMS" say nothing useful, so only real benefits are listed
+    parts = [x for x in (c["calls"], c["sms"]) if x and not x.lower().startswith("no ")]
     return {
         "operator": "BSNL",
-        "price": int(m.group(1)),
-        "validity_days": validity,
+        "price": price,
+        "validity_days": _bsnl_days(c["validity"]),
         # Empty string (not NULL): NULLs never conflict in the UNIQUE constraint
-        "data_info": "" if data.lower().startswith("no data") else data,
+        "data_info": "" if c["data"].lower().startswith("no data") else c["data"],
         "benefits": ", ".join(parts) or desc,
-        "category": _bsnl_category(card["name"]),
+        "category": _bsnl_category(c["name"]),
     }
-
 def scrape_bsnl(page):
     # BSNL's own sites do not accept connections from GitHub's servers, so the Tamil Nadu plans are
     # read from the Recharge Plan Info page instead (a third-party site, so it can lag behind BSNL)
