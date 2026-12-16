@@ -280,29 +280,105 @@ def scrape_airtel(page):
         print("AIRTEL text start:", page.inner_text("body")[:1500].replace("\n", " | "))
     return list(rows.values())
 
-BSNL_FILE = os.path.join(os.path.dirname(__file__), "bsnl_plans.json")
+BSNL_URL = "https://rechargeplaninfo.in/prepaid/bsnl/tamil-nadu"
+# International roaming, IVR / astrology and SMS packs are not regular recharges (same idea as the Jio skip list)
+BSNL_SKIP = SKIP_CATEGORIES | {"VAS", "SMS Pack", "Special"}
 
+# Runs inside the page: one dict per plan card, read with the page's own class names
+_BSNL_CARDS_JS = r"""() => [...document.querySelectorAll('article.plan-card')].map(card => {
+  const txt = sel => {
+    const e = card.querySelector(sel);
+    return e ? e.textContent.replace(/\s+/g, ' ').trim() : '';
+  };
+  // The three feature rows are always in this order: data, calls, SMS
+  const feats = [...card.querySelectorAll('.plan-features .plan-feature span')]
+    .map(e => e.textContent.replace(/\s+/g, ' ').trim());
+  return {
+    name: txt('.plan-name'),          // e.g. "₹105 Data Plan"
+    price: txt('.plan-price strong'), // e.g. "1,499"
+    validity: txt('.plan-validity span'),  // "7 Days", "1 Month" or "NA"
+    data: feats[0] || '',
+    calls: feats[1] || '',
+    sms: feats[2] || '',
+    desc: txt('.plan-description'),
+  };
+})"""
+
+def _bsnl_category(name):
+    n = name.lower()
+    if "international roaming" in n:
+        return "International Roaming"
+    if "nepal" in n:
+        return "Special"  # FRC for visitors from Nepal / Bhutan
+    if "ivr" in n:
+        return "VAS"
+    if "sms" in n:
+        return "SMS Pack"
+    if "top up" in n:
+        return "Top-up Voucher"
+    if "frc" in n:
+        return "FRC"
+    if "data" in n:
+        return "Data Packs"
+    if "unlimited" in n:
+        return "Unlimited Plans"
+    return "Other"
+
+def _bsnl_days(text):
+    m = re.search(r"(\d+)\s*(day|month)", text, re.I)
+    if not m:
+        return 0  # "NA" (top-ups have no validity)
+    return int(m.group(1)) * (30 if m.group(2).lower() == "month" else 1)  # "1 Month" counted as 30 days
+
+def _parse_bsnl_card(c):
+    price = int(re.sub(r"\D", "", c["price"]) or 0)  # "1,499" -> 1499
+    if price <= 0:
+        return None
+
+    desc = c["desc"]
+    if desc.endswith("..."):  # the list view cuts long descriptions
+        desc = desc[:-3]
+        desc = desc[:desc.rfind(".") + 1]  # keep complete sentences only
+
+    # "No Calling" / "No SMS" say nothing useful, so only real benefits are listed
+    parts = [x for x in (c["calls"], c["sms"]) if x and not x.lower().startswith("no ")]
+    return {
+        "operator": "BSNL",
+        "price": price,
+        "validity_days": _bsnl_days(c["validity"]),
+        # Empty string (not NULL): NULLs never conflict in the UNIQUE constraint
+        "data_info": "" if c["data"].lower().startswith("no data") else c["data"],
+        "benefits": ", ".join(parts) or desc,
+        "category": _bsnl_category(c["name"]),
+    }
 def scrape_bsnl(page):
-    # BSNL's sites do not accept connections from GitHub's servers (ConnectTimeout even for a plain
-    # HTTP request), so the plans are kept in a JSON file in the repo and edited by hand
-    with open(BSNL_FILE, encoding="utf-8") as f:
-        raw = json.load(f)
+    # BSNL's own sites do not accept connections from GitHub's servers, so the Tamil Nadu plans are
+    # read from the Recharge Plan Info page instead (a third-party site, so it can lag behind BSNL)
+    resp = page.goto(BSNL_URL, wait_until="domcontentloaded", timeout=45000)
+    print("BSNL", BSNL_URL, "-> status", resp.status if resp else None, "| title:", page.title())
+    cards = page.evaluate(_BSNL_CARDS_JS)
+    print("BSNL plan cards on the page:", len(cards))
 
-    rows = {}
-    for p in raw:
-        if int(p.get("price", 0)) <= 0:
-            continue  # skips the placeholder entry of the template
-        row = {
-            "operator": "BSNL",
-            "price": int(p["price"]),
-            "validity_days": int(p.get("validity_days", 0)),
-            # Empty string, not NULL: NULLs never conflict in the UNIQUE constraint
-            "data_info": p.get("data_info", ""),
-            "benefits": p.get("benefits", ""),
-            "category": p.get("category", ""),
-        }
-        rows[(row["price"], row["validity_days"], row["data_info"])] = row
-    print(f"BSNL: {len(rows)} plans from bsnl_plans.json")
+    rows, skipped = {}, 0
+    for card in cards:
+        try:
+            r = _parse_bsnl_card(card)
+        except Exception as e:
+            print("BSNL skipped one card:", e)
+            continue
+        if not r:
+            continue
+        if r["category"] in BSNL_SKIP:
+            skipped += 1
+            continue
+        rows[(r["price"], r["validity_days"], r["data_info"])] = r
+
+    print(f"BSNL parsed plans: {len(rows)} (skipped {skipped} in excluded categories)")
+    print("BSNL per category:", dict(collections.Counter(r["category"] for r in rows.values())))
+    for r in list(rows.values())[:3]:
+        print("BSNL sample:", r)  # check these against the page
+    if not rows:
+        print("BSNL text start:", page.inner_text("body")[:800].replace("\n", " | "))
     return list(rows.values())
 
 SCRAPERS = {"JIO": scrape_jio, "AIRTEL": scrape_airtel, "BSNL": scrape_bsnl}  # add VI the same way
