@@ -97,4 +97,9 @@
         <item name="colorPrimaryDark">@color/primary_dark</item>
         <item name="colorAccent">@color/primary</item>
     </style>
+
+    <style name="Theme.ExpenseOS.QuickAdd" parent="Theme.AppCompat.DayNight.Dialog">
+        <item name="android:windowMinWidthMajor">92%</item>
+        <item name="android:windowMinWidthMinor">92%</item>
+    </style>
 </resources>

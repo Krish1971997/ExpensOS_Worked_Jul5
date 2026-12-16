@@ -61,4 +61,6 @@
 
     <string name="redir_url">expenseos://oauth</string>
     <string name="accounts_url">https://accounts.zoho.com</string>
+
+    <string name="widget_quick_add_desc">Add an expense in one tap</string>
 </resources>
