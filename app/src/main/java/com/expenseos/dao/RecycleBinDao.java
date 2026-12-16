@@ -9,13 +9,15 @@ import android.database.sqlite.SQLiteDatabase;
 import android.util.Base64;
 
 import com.expenseos.cloud.FileCrypto;
-import com.expenseos.cloud.SupabaseStorage;
 import com.expenseos.cloud.StorageQueue;
+import com.expenseos.cloud.SupabaseStorage;
 import com.expenseos.db.LocalDB;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
@@ -44,7 +46,32 @@ public class RecycleBinDao {
         if (bookId != null) cv.put("book_id", bookId);
         else cv.putNull("book_id");
         cv.put("record_json", rowJson.toString());
+        cv.put("deleted_at", now());
         db.insertWithOnConflict("recycle_bin", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+        // Tombstone for every deleted record (masters too), so sync can delete it in the cloud.
+        recordTombstone(tableName, recordId);
+    }
+
+    private static final DateTimeFormatter TS_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
+    private static String now() {
+        return LocalDateTime.now().format(TS_FMT);
+    }
+
+    private void recordTombstone(String table, int recordId) {
+        ContentValues t = new ContentValues();
+        t.put("table_name", table);
+        t.put("record_id", recordId);
+        t.put("deleted_at", now());
+        db.insertWithOnConflict("deleted_records", null, t, SQLiteDatabase.CONFLICT_REPLACE);
+    }
+
+    private boolean sourceRowExists(String table, int id) {
+        try (Cursor c = db.rawQuery("SELECT 1 FROM " + table + " WHERE id=?", new String[]{String.valueOf(id)})) {
+            return c.moveToFirst();
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     // record_json-ஐ ഒഴിവാக்கி json_extract மூலம் name/note மட்டும் எடுப்பதால் Cursor limit பிரச்சனை வராது
@@ -135,6 +162,8 @@ public class RecycleBinDao {
                 else if (val instanceof Double) cv.put(key, (Double) val);
                 else cv.put(key, val.toString());
             }
+            // Restored row must look newer than its tombstone, otherwise sync deletes it again.
+            if (cv.containsKey("updated_at")) cv.put("updated_at", now());
 
             long result = db.insertWithOnConflict(itemSummary.tableName, null, cv, SQLiteDatabase.CONFLICT_IGNORE);
             if (result == -1) {
@@ -226,6 +255,9 @@ public class RecycleBinDao {
             }
 
             db.delete("recycle_bin", "id=?", new String[]{String.valueOf(binId)});
+            db.delete("deleted_records", "table_name=? AND record_id=?",
+                    new String[]{itemSummary.tableName, String.valueOf(itemSummary.recordId)});
+            recordTombstone("recycle_bin", binId);   // the bin entry itself must vanish from the cloud too
             db.setTransactionSuccessful();
             for (String[] move : moves) StorageQueue.move(ctx, move[0], move[1]);
             return true;
@@ -242,6 +274,15 @@ public class RecycleBinDao {
      * where a cloud attachment is actually destroyed.
      */
     public void purge(int binId) {
+        String srcTable = null;
+        int srcId = -1;
+        try (Cursor c = db.rawQuery("SELECT table_name, record_id FROM recycle_bin WHERE id=?",
+                new String[]{String.valueOf(binId)})) {
+            if (c.moveToFirst()) {
+                srcTable = c.getString(0);
+                srcId = c.getInt(1);
+            }
+        }
         List<String> paths = new ArrayList<>();
         try (Cursor c = db.rawQuery("SELECT json_extract(record_json,'$.storage_path') FROM recycle_bin "
                 + "WHERE id=? AND table_name='transaction_receipts'", new String[]{String.valueOf(binId)})) {
@@ -249,12 +290,17 @@ public class RecycleBinDao {
         } catch (Exception ignored) {
         }
         try (Cursor c = db.rawQuery("SELECT json_extract(j.value,'$.storage_path') "
-                + "FROM recycle_bin r, json_each(r.record_json,'$.receipts_data') j WHERE r.id=?",
+                        + "FROM recycle_bin r, json_each(r.record_json,'$.receipts_data') j WHERE r.id=?",
                 new String[]{String.valueOf(binId)})) {
             while (c.moveToNext()) if (!c.isNull(0)) paths.add(c.getString(0));
         } catch (Exception ignored) {
         }
         db.delete("recycle_bin", "id=?", new String[]{String.valueOf(binId)});
+        if (srcTable != null) {
+            // Deleted forever: remove the source record and the bin row from the cloud as well.
+            if (!sourceRowExists(srcTable, srcId)) recordTombstone(srcTable, srcId);
+            recordTombstone("recycle_bin", binId);
+        }
         // Delete both possible keys: an earlier queued move may not have run yet.
         for (String path : paths) {
             StorageQueue.delete(ctx, path);
@@ -293,13 +339,17 @@ public class RecycleBinDao {
         return moved;
     }
 
-    /** Number of legacy bin snapshots still carrying embedded attachment bytes. */
+    /**
+     * Number of legacy bin snapshots still carrying embedded attachment bytes.
+     */
     public int countPendingAttachmentMigrations() {
         String sql = "SELECT COUNT(*) FROM recycle_bin WHERE "
                 + "(table_name='transaction_receipts' AND json_extract(record_json,'$.file_data') IS NOT NULL) "
                 + "OR (table_name='transactions' AND EXISTS (SELECT 1 FROM json_each(record_json,'$.receipts_data') j "
                 + "WHERE json_extract(j.value,'$.file_data') IS NOT NULL))";
-        try (Cursor c = db.rawQuery(sql, null)) { return c.moveToFirst() ? c.getInt(0) : 0; }
+        try (Cursor c = db.rawQuery(sql, null)) {
+            return c.moveToFirst() ? c.getInt(0) : 0;
+        }
     }
 
     private int migrateBinRow(int binId) throws Exception {
@@ -356,7 +406,9 @@ public class RecycleBinDao {
         return 1;
     }
 
-    /** Restored cloud objects return to the active receipts namespace. */
+    /**
+     * Restored cloud objects return to the active receipts namespace.
+     */
     private String restoreStoragePath(String path, List<String[]> moves) {
         if (path != null && path.startsWith("recycle/")) {
             String active = path.substring("recycle/".length());
@@ -370,8 +422,10 @@ public class RecycleBinDao {
         if (path == null) return;
         String[] parts = path.replaceFirst("^(recycle/)?receipts/", "").split("/");
         if (parts.length == 2) {
-            try { new java.io.File(ctx.getCacheDir(), "receipt_cache/" + Integer.parseInt(parts[1])).delete(); }
-            catch (NumberFormatException ignored) { }
+            try {
+                new java.io.File(ctx.getCacheDir(), "receipt_cache/" + Integer.parseInt(parts[1])).delete();
+            } catch (NumberFormatException ignored) {
+            }
         }
     }
 

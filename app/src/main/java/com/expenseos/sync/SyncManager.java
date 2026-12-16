@@ -17,6 +17,8 @@ import java.sql.ResultSet;
 import java.sql.Types;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -83,6 +85,7 @@ public class SyncManager {
                 prepareCloudKey(ctx, remote);        // sets up / verifies the passbook encryption key
                 remote.setAutoCommit(false);
                 try {
+                    backfillTombstones(local);
                     // Parent tables first (FK order), then children.
                     log.info("Starting cash_books push...");
                     totalRows += pushCashBooks(local, remote, fromStr);
@@ -156,6 +159,7 @@ public class SyncManager {
 
                     log.info("Starting deleted_records push...");
                     totalRows += pushDeletedRecords(local, remote, fromStr);
+                    totalRows += applyTombstonesRemote(local, remote, fromStr);
 
                     totalRows += optional(remote, "settlement_links", () -> pushSettlementLinks(local, remote));
                     totalRows += optional(remote, "passbook_entries", () -> pushPassbookEntries(local, remote));
@@ -206,6 +210,7 @@ public class SyncManager {
                 Connection remote = lease.conn;
                 ensureRemoteSchema(remote);
                 prepareCloudKey(ctx, remote);
+                backfillTombstones(local);
                 totalRows += pullCashBooks(remote, local, fromStr);
                 totalRows += pullCategories(remote, local, fromStr);
                 totalRows += pullSubCategories(remote, local, fromStr);
@@ -231,6 +236,7 @@ public class SyncManager {
                 totalRows += pullBudgetAllocationTemplate(remote, local, fromStr);
                 totalRows += pullRecycleBin(remote, local, fromStr);
                 totalRows += pullDeletedRecords(remote, local, fromStr);
+                totalRows += applyTombstonesLocal(local);
 
                 try {
                     totalRows += pullSettlementLinks(remote, local);
@@ -2412,6 +2418,225 @@ public class SyncManager {
             }
             return 0;
         }
+    }
+
+    // ════════════════════════════════════════════════════════════════════
+    // TOMBSTONES — make deletes stick in the cloud and on every device
+    // ════════════════════════════════════════════════════════════════════
+
+    /**
+     * Children first. Also the whitelist for table_name coming from deleted_records.
+     */
+    private static final String[] DELETABLE_TABLES = {
+            "transaction_receipts", "transactions", "sub_categories", "keyword_mappings",
+            "budget_categories", "budgets", "categories", "column_definitions", "payment_types",
+            "tasks", "events", "reminders", "cash_books", "recycle_bin"
+    };
+
+    /**
+     * Column that tells whether a row was changed after it was deleted (null = no check).
+     */
+    private static String tsColumn(String table) {
+        if ("recycle_bin".equals(table)) return "deleted_at";
+        if ("transaction_receipts".equals(table)) return null;
+        return "updated_at";
+    }
+
+    /**
+     * Rows that point to the record being deleted. subPk = primary key column of sub_categories.
+     */
+    private static String[] childCleanup(String table, String subPk) {
+        switch (table) {
+            case "transactions":
+                return new String[]{
+                        "DELETE FROM transaction_custom_values WHERE transaction_id=?",
+                        "DELETE FROM transaction_audit_log WHERE transaction_id=?",
+                        "DELETE FROM transaction_receipts WHERE transaction_id=?"};
+            case "categories":
+                return new String[]{
+                        "UPDATE transactions SET sub_categories_id=NULL WHERE sub_categories_id IN "
+                                + "(SELECT " + subPk + " FROM sub_categories WHERE category_id=?)",
+                        "UPDATE transactions SET category_id=NULL WHERE category_id=?",
+                        "DELETE FROM sub_categories WHERE category_id=?",
+                        "DELETE FROM budget_categories WHERE category_id=?",
+                        "UPDATE keyword_mappings SET category_id=NULL WHERE category_id=?"};
+            case "sub_categories":
+                return new String[]{
+                        "UPDATE transactions SET sub_categories_id=NULL WHERE sub_categories_id=?",
+                        "UPDATE keyword_mappings SET sub_category_id=NULL WHERE sub_category_id=?"};
+            case "column_definitions":
+                return new String[]{"DELETE FROM transaction_custom_values WHERE col_def_id=?"};
+            case "budgets":
+                return new String[]{"DELETE FROM budget_categories WHERE budget_id=?"};
+            case "events":
+                return new String[]{"DELETE FROM event_reminders WHERE event_id=?",
+                        "DELETE FROM task_events WHERE event_id=?"};
+            case "reminders":
+                return new String[]{"DELETE FROM event_reminders WHERE reminder_id=?"};
+            case "tasks":
+                return new String[]{"DELETE FROM task_events WHERE task_id=?",
+                        "DELETE FROM task_alarms WHERE task_id=?"};
+            default:
+                return new String[0];
+        }
+    }
+
+    /**
+     * Older bin entries have no tombstone: create one when the source row is really gone.
+     */
+    private void backfillTombstones(SQLiteDatabase local) {
+        String now = LocalDateTime.now().format(TS_FMT);
+        for (String t : DELETABLE_TABLES) {
+            if ("recycle_bin".equals(t)) continue;
+            try {
+                local.execSQL("INSERT OR IGNORE INTO deleted_records (table_name, record_id, deleted_at) "
+                                + "SELECT r.table_name, r.record_id, ? FROM recycle_bin r WHERE r.table_name=? "
+                                + "AND NOT EXISTS (SELECT 1 FROM " + t + " x WHERE x.id = r.record_id)",
+                        new Object[]{now, t});
+            } catch (Exception e) {
+                log.warn("backfillTombstones(" + t + ") skipped: " + e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * {record_id, deleted_at} of every tombstone of one table.
+     */
+    private List<String[]> tombstones(SQLiteDatabase local, String table, String fromStr) {
+        List<String[]> out = new ArrayList<>();
+        String sql = "SELECT record_id, deleted_at FROM deleted_records WHERE table_name=?"
+                + (fromStr != null ? " AND deleted_at>=?" : "");
+        String[] args = fromStr != null ? new String[]{table, fromStr} : new String[]{table};
+        String now = LocalDateTime.now().format(TS_FMT);
+        try (Cursor c = local.rawQuery(sql, args)) {
+            while (c.moveToNext()) {
+                out.add(new String[]{String.valueOf(c.getLong(0)), c.isNull(1) ? now : c.getString(1)});
+            }
+        }
+        return out;
+    }
+
+    private boolean localRowExists(SQLiteDatabase local, String table, int id) {
+        try (Cursor c = local.rawQuery("SELECT 1 FROM " + table + " WHERE id=?",
+                new String[]{String.valueOf(id)})) {
+            return c.moveToFirst();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private int execId(Connection c, String sql, int id, String ts) throws Exception {
+        try (PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setInt(1, id);
+            if (ts != null) ps.setString(2, ts);
+            return ps.executeUpdate();
+        }
+    }
+
+    /**
+     * Runs one statement under its own savepoint, so a failure does not abort the push transaction.
+     */
+    private void execQuiet(Connection c, String sql, int id) {
+        java.sql.Savepoint sp = null;
+        try {
+            sp = c.setSavepoint();
+            execId(c, sql, id, null);
+            c.releaseSavepoint(sp);
+        } catch (Exception e) {
+            try {
+                if (sp != null) c.rollback(sp);
+            } catch (Exception ignored) {
+            }
+            log.warn("tombstone cleanup skipped: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Push side: delete in the cloud every record that was deleted here.
+     */
+    private int applyTombstonesRemote(SQLiteDatabase local, Connection remote, String fromStr) {
+        int n = 0;
+        for (String table : DELETABLE_TABLES) {
+            String ts = tsColumn(table);
+            String pk = "sub_categories".equals(table) ? "sub_categories_id" : "id";
+            for (String[] t : tombstones(local, table, fromStr)) {
+                int id = Integer.parseInt(t[0]);
+                if (localRowExists(local, table, id)) continue;   // restored, or the id was reused
+                java.sql.Savepoint sp = null;
+                try {
+                    sp = remote.setSavepoint();
+                    for (String sql : childCleanup(table, "sub_categories_id"))
+                        execQuiet(remote, sql, id);
+                    String del = "DELETE FROM " + table + " WHERE " + pk + "=?"
+                            + (ts != null ? " AND (" + ts + " IS NULL OR " + ts + " <= ?::timestamp)" : "");
+                    int rows = execId(remote, del, id, ts != null ? t[1] : null);
+                    if (rows > 0) {
+                        remote.releaseSavepoint(sp);
+                        n++;
+                    } else {
+                        remote.rollback(sp);   // nothing to delete, or changed after the delete: undo the cleanup
+                    }
+                } catch (Exception e) {
+                    try {
+                        if (sp != null) remote.rollback(sp);
+                    } catch (Exception ignored) {
+                    }
+                    log.warn("cloud delete failed " + table + "#" + id + ": " + e.getMessage());
+                }
+            }
+        }
+        log.info("tombstones: deleted in cloud " + n);
+        return n;
+    }
+
+    /**
+     * Pull side: rows that the cloud sent back but were deleted here (or on another device).
+     */
+    private int applyTombstonesLocal(SQLiteDatabase local) {
+        int n = 0;
+        local.beginTransaction();
+        try {
+            for (String table : DELETABLE_TABLES) {
+                String ts = tsColumn(table);
+                for (String[] t : tombstones(local, table, null)) {
+                    int id = Integer.parseInt(t[0]);
+                    if (!shouldDeleteLocal(local, table, ts, id, t[1])) continue;
+                    for (String sql : childCleanup(table, "id")) {
+                        try {
+                            local.execSQL(sql, new Object[]{id});
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    try {
+                        n += local.delete(table, "id=?", new String[]{String.valueOf(id)});
+                    } catch (Exception e) {
+                        log.warn("local delete failed " + table + "#" + id + ": " + e.getMessage());
+                    }
+                }
+            }
+            local.setTransactionSuccessful();
+        } finally {
+            local.endTransaction();
+        }
+        log.info("tombstones: removed locally " + n);
+        return n;
+    }
+
+    /**
+     * True when the row exists and was not changed after it was deleted.
+     */
+    private boolean shouldDeleteLocal(SQLiteDatabase local, String table, String ts, int id, String deletedAt) {
+        if (ts != null) {
+            try (Cursor c = local.rawQuery("SELECT " + ts + " FROM " + table + " WHERE id=?",
+                    new String[]{String.valueOf(id)})) {
+                if (!c.moveToFirst()) return false;
+                String rowTs = c.isNull(0) ? null : c.getString(0);
+                return rowTs == null || rowTs.compareTo(deletedAt) <= 0;
+            } catch (Exception noTsColumn) {
+                // fall through to the plain existence check
+            }
+        }
+        return localRowExists(local, table, id);
     }
 
 }
