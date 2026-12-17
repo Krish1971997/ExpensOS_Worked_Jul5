@@ -6,6 +6,7 @@ import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.util.Log;
 
+import com.expenseos.cache.SuggestionCache;
 import com.expenseos.db.LocalDB;
 import com.expenseos.model.Transaction;
 import com.expenseos.model.TransactionFilter;
@@ -94,8 +95,11 @@ public class TransactionDao {
         } finally {
             db.endTransaction();
         }
-        if (newId != -1)
+        if (newId != -1) {
             auditDao.logCreate((int) newId, "user");
+            SuggestionCache.get(ctx).onNoteAdded(t.getNote(), t.getDateTime());
+            com.expenseos.cache.MasterCache.get(ctx).onBookUsed(t.getBookId());
+        }
         return newId;
     }
 
@@ -145,13 +149,22 @@ public class TransactionDao {
                     cashBookDao.findById(oldT.getBookId()).getName(),
                     cashBookDao.findById(newT.getBookId()).getName());
         }
+        SuggestionCache.get(ctx).onNoteChanged(oldT.getNote(), newT.getNote(), newT.getDateTime());
+        com.expenseos.cache.MasterCache.get(ctx).onBookUsed(newT.getBookId());
     }
 
     // ── DELETE ────────────────────────────────────────────
     // Also writes a tombstone to deleted_records so a sync service can
     // propagate this delete on the next sync (a plain DELETE leaves no
     // trace for an "updated_at >= ?" sync query to find).
+    private String noteOf(int id) {
+        try (Cursor c = db.rawQuery("SELECT note FROM transactions WHERE id=?", new String[]{String.valueOf(id)})) {
+            return c.moveToFirst() ? c.getString(0) : null;
+        }
+    }
+
     public void delete(int id) {
+        final String deletedNote = noteOf(id);   // for the suggestion cache
         try (Cursor c = db.rawQuery(
                 "SELECT type, txn_datetime, amount, category_id, sub_categories_id, note, payment_type, book_id " +
                         "FROM transactions WHERE id=?", new String[]{String.valueOf(id)})) {
@@ -228,6 +241,7 @@ public class TransactionDao {
         } finally {
             db.endTransaction();
         }
+        SuggestionCache.get(ctx).onNoteRemoved(deletedNote);
     }
 
     // delete(int id) method-க்கு கீழே இதை add பண்ணுங்க
@@ -241,6 +255,7 @@ public class TransactionDao {
         cv.put("updated_at", LocalDateTime.now().format(TS_FMT));
         cv.put("synced", 0);
         db.update("transactions", cv, "id = ?", new String[]{String.valueOf(id)});
+        com.expenseos.cache.MasterCache.get(ctx).onBookUsed(newBookId);
 
         if (existing != null) {
             CashBookDao cashBookDao = new CashBookDao(ctx);

@@ -35,6 +35,7 @@ public class HomeActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle s) {
         super.onCreate(s);
+        com.expenseos.cache.SuggestionCache.get(this).warmUp();   // loads file, then refreshes from SQLite in background
         setContentView(R.layout.activity_home);
         com.expenseos.util.UiUtils.styleStatusBar(getWindow(), this);
         getWindow().setBackgroundDrawableResource(R.drawable.aurora_bg);

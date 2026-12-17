@@ -141,7 +141,9 @@ public class CashBookDao {
         cv.put("description", description != null ? description.trim() : "");
         cv.put("created_at", LocalDateTime.now().format(TS_FMT));
         cv.put("updated_at", LocalDateTime.now().format(TS_FMT));
-        return db.insert("cash_books", null, cv); // returns new row id, or -1 on failure
+        long newId = db.insert("cash_books", null, cv); // returns new row id, or -1 on failure
+        com.expenseos.cache.SuggestionCache.get(ctx).onMastersChanged();
+        return newId;
     }
 
     public void update(int id, String name, String description) {
@@ -155,6 +157,7 @@ public class CashBookDao {
         cv.put("is_active", active ? 1 : 0);
         cv.put("updated_at", LocalDateTime.now().format(TS_FMT));
         db.update("cash_books", cv, "id=?", new String[]{String.valueOf(id)});
+        com.expenseos.cache.SuggestionCache.get(ctx).onMastersChanged();
     }
 
     public void delete(int id) {
@@ -412,5 +415,6 @@ public class CashBookDao {
             db.endTransaction();
             setGuardBypass(false);
         }
+        com.expenseos.cache.SuggestionCache.get(ctx).rebuildAllAsync();   // notes of the deleted book's txns too
     }
 }

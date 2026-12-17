@@ -51,6 +51,7 @@ public class ColumnDefinitionDao {
         cv.put("col_key", colKey);
         cv.put("type", type);
         db.insertWithOnConflict("column_definitions", null, cv, SQLiteDatabase.CONFLICT_IGNORE);
+        com.expenseos.cache.SuggestionCache.get(ctx).onMastersChanged();
     }
 
     // Renames the display label only — col_key is deliberately left
@@ -61,6 +62,7 @@ public class ColumnDefinitionDao {
         ContentValues cv = new ContentValues();
         cv.put("col_name", newName.trim());
         db.update("column_definitions", cv, "id = ?", new String[]{String.valueOf(id)});
+        com.expenseos.cache.SuggestionCache.get(ctx).onMastersChanged();
     }
 
     public void delete(int id) {

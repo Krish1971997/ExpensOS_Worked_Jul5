@@ -60,6 +60,7 @@ public class CategoryDao {
         if (bookId != null) cv.put("book_id", bookId);
         else cv.putNull("book_id");
         db.insertWithOnConflict("categories", null, cv, SQLiteDatabase.CONFLICT_IGNORE);
+        com.expenseos.cache.SuggestionCache.get(ctx).onMastersChanged();
     }
 
     public void insert(String name, String type) {
@@ -92,6 +93,7 @@ public class CategoryDao {
         ContentValues cv = new ContentValues();
         cv.put("name", newName.trim());
         db.update("categories", cv, "id=?", new String[]{String.valueOf(id)});
+        com.expenseos.cache.SuggestionCache.get(ctx).onMastersChanged();
     }
 
     /**
@@ -105,6 +107,7 @@ public class CategoryDao {
         if (bookId != null) cv.put("book_id", bookId);
         else cv.putNull("book_id");
         db.update("categories", cv, "id=?", new String[]{String.valueOf(id)});
+        com.expenseos.cache.SuggestionCache.get(ctx).onMastersChanged();
     }
 
     public void delete(int id) {

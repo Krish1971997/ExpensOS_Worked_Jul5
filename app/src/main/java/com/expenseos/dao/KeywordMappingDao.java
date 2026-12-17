@@ -90,6 +90,7 @@ public class KeywordMappingDao {
         if (bookId != null) cv.put("book_id", bookId);
         else cv.putNull("book_id");
         db.insertWithOnConflict("keyword_mappings", null, cv, SQLiteDatabase.CONFLICT_IGNORE);
+        com.expenseos.cache.SuggestionCache.get(ctx).onMastersChanged();
     }
 
     /**
@@ -118,6 +119,7 @@ public class KeywordMappingDao {
         if (bookId != null) cv.put("book_id", bookId);
         else cv.putNull("book_id");
         db.update("keyword_mappings", cv, "id=?", new String[]{String.valueOf(id)});
+        com.expenseos.cache.SuggestionCache.get(ctx).onMastersChanged();
     }
 
     public void delete(int id) {

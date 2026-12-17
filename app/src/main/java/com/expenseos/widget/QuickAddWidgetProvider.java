@@ -17,6 +17,8 @@ public class QuickAddWidgetProvider extends AppWidgetProvider {
 
     @Override
     public void onUpdate(Context ctx, AppWidgetManager mgr, int[] appWidgetIds) {
+        com.expenseos.cache.SuggestionCache.get(ctx).preload();
+        com.expenseos.cache.MasterCache.get(ctx).preload();
         RemoteViews rv = new RemoteViews(ctx.getPackageName(), R.layout.widget_quick_add);
         Intent i = new Intent(ctx, QuickAddActivity.class)
                 .putExtra(QuickAddActivity.EXTRA_TYPE, QuickAddActivity.TYPE_EXPENSE)

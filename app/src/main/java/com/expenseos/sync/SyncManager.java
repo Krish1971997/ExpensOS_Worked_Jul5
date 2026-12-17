@@ -7,6 +7,7 @@ import android.database.CursorWindow;
 import android.database.sqlite.SQLiteCursor;
 import android.database.sqlite.SQLiteDatabase;
 
+import com.expenseos.cache.SuggestionCache;
 import com.expenseos.dao.LocalDatabase;
 import com.expenseos.util.ConsoleLogger;
 import com.expenseos.util.DBConnection;
@@ -278,6 +279,7 @@ public class SyncManager {
                         "settlement_links", "passbook_entries", "ai_chat_messages"
                 );
 
+                SuggestionCache.get(ctx).rebuildAllAsync();   // pulled rows bypass the DAOs
                 String summary = "Pulled " + totalRows + " rows across all tables";
                 log.success("═══ PULL DONE — " + summary + " ═══");
                 post(cb, summary, true, summary);

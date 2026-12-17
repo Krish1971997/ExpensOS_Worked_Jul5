@@ -8,6 +8,7 @@ import android.database.sqlite.SQLiteCursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.util.Base64;
 
+import com.expenseos.cache.SuggestionCache;
 import com.expenseos.cloud.FileCrypto;
 import com.expenseos.cloud.StorageQueue;
 import com.expenseos.cloud.SupabaseStorage;
@@ -49,7 +50,8 @@ public class RecycleBinDao {
         cv.put("deleted_at", now());
         db.insertWithOnConflict("recycle_bin", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
         // Tombstone for every deleted record (masters too), so sync can delete it in the cloud.
-        recordTombstone(tableName, recordId);
+        recordTombstone(tableName, recordId);   // lets sync delete this record in the cloud too
+        SuggestionCache.get(ctx).onRecordRemoved(tableName);   // keyword / category deleted
     }
 
     private static final DateTimeFormatter TS_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
@@ -260,6 +262,7 @@ public class RecycleBinDao {
             recordTombstone("recycle_bin", binId);   // the bin entry itself must vanish from the cloud too
             db.setTransactionSuccessful();
             for (String[] move : moves) StorageQueue.move(ctx, move[0], move[1]);
+            SuggestionCache.get(ctx).rebuildAllAsync();
             return true;
         } catch (Exception e) {
             return false;

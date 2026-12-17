@@ -36,6 +36,7 @@ public class PaymentTypeDao {
      */
     public void setDefault(int id) {
         db.execSQL("UPDATE payment_types SET is_default = (id = ?)", new Object[]{id});
+        com.expenseos.cache.SuggestionCache.get(ctx).onMastersChanged();
     }
 
     public void insert(String name) {
@@ -44,6 +45,7 @@ public class PaymentTypeDao {
         cv.put("id", id);
         cv.put("name", name.trim());
         db.insertWithOnConflict("payment_types", null, cv, SQLiteDatabase.CONFLICT_IGNORE);
+        com.expenseos.cache.SuggestionCache.get(ctx).onMastersChanged();
     }
 
     public void update(int id, String newName) {
@@ -52,6 +54,7 @@ public class PaymentTypeDao {
         cv.put("updated_at", java.time.LocalDateTime.now()
                 .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
         db.update("payment_types", cv, "id=?", new String[]{String.valueOf(id)});
+        com.expenseos.cache.SuggestionCache.get(ctx).onMastersChanged();
     }
 
     public void delete(int id) {

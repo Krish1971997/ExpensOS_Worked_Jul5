@@ -51,12 +51,14 @@ public class SubCategoryDao {
         cv.put("category_id", catId);
         cv.put("synced", 0);
         db.insertOrThrow("sub_categories", null, cv);
+        com.expenseos.cache.SuggestionCache.get(ctx).onMastersChanged();
     }
 
     public void update(int id, String newName) {
         ContentValues cv = new ContentValues();
         cv.put("name", newName.trim());
         db.update("sub_categories", cv, "id=?", new String[]{String.valueOf(id)});
+        com.expenseos.cache.SuggestionCache.get(ctx).onMastersChanged();
     }
 
     public void delete(int id) {
@@ -95,5 +97,6 @@ public class SubCategoryDao {
         cv.put("category_id", newCategoryId);
         cv.put("synced", 0);
         db.update("sub_categories", cv, "id=?", new String[]{String.valueOf(subCategoryId)});
+        com.expenseos.cache.SuggestionCache.get(ctx).onMastersChanged();
     }
 }

@@ -3,18 +3,12 @@
     android:id="@+id/widgetRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:padding="6dp">
+    android:padding="4dp">
 
-    <FrameLayout
+    <ImageView
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@drawable/widget_icon_bg">
-
-        <ImageView
-            android:layout_width="32dp"
-            android:layout_height="32dp"
-            android:layout_gravity="center"
-            android:contentDescription="Add expense"
-            android:src="@drawable/ic_widget_plus" />
-    </FrameLayout>
+        android:contentDescription="Add expense"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_widget_logo" />
 </FrameLayout>
