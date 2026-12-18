@@ -149,7 +149,11 @@ public class ReportPdfPreviewActivity extends AppCompatActivity {
                     pdfBase64 = android.util.Base64.encodeToString(bos.toByteArray(), android.util.Base64.NO_WRAP);
                 }
 
-                mainHandler.post(() -> webView.loadUrl("file:///android_asset/pdfjs/pdf_viewer.html"));
+                mainHandler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    webView.setVisibility(View.VISIBLE);
+                    webView.loadUrl("file:///android_asset/pdfjs/pdf_viewer.html");
+                });
             } catch (Exception e) {
                 mainHandler.post(() -> {
                     Toast.makeText(this, "Failed to load PDF: " + e.getMessage(), Toast.LENGTH_SHORT).show();
@@ -166,6 +170,12 @@ public class ReportPdfPreviewActivity extends AppCompatActivity {
         @JavascriptInterface
         public String getPdfBase64() {
             return pdfBase64;
+        }
+
+        @JavascriptInterface
+        public float getViewportWidthDp() {
+            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            return dm.widthPixels / dm.density;
         }
 
         @JavascriptInterface
@@ -232,14 +242,6 @@ public class ReportPdfPreviewActivity extends AppCompatActivity {
             Toast.makeText(this, "Share failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
         }
     }
-
-    @JavascriptInterface
-    public float getViewportWidthDp() {
-        // Real, unambiguous device width — sidesteps WebView's viewport
-        // heuristics entirely instead of trusting document.clientWidth.
-        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-        return dm.widthPixels / dm.density;
-    }
-
+    // moved into AndroidBridge
 
 }

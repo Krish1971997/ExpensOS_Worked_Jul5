@@ -82,7 +82,9 @@ public class MonthlyCategoryReportActivity extends AppCompatActivity {
         findViewById(R.id.btnGenerateReport).setOnClickListener(v -> generateReport());
         findViewById(R.id.btnExportEmail).setOnClickListener(v -> emailReport());
         findViewById(R.id.btnExportPdf).setOnClickListener(v -> exportPdf());
-        findViewById(R.id.btnExportExcel).setOnClickListener(v -> showExcelOptionsSheet());
+        findViewById(R.id.btnExportExcel).setOnClickListener(v -> {
+            if (currentResult != null) previewExcel();
+        });
     }
 
     /**
@@ -352,7 +354,7 @@ public class MonthlyCategoryReportActivity extends AppCompatActivity {
                     try {
                         startActivity(intent);
                     } catch (android.content.ActivityNotFoundException e) {
-                        Toast.makeText(this, "No app found to open Excel files", Toast.LENGTH_LONG).show();
+                        Toast.makeText(this, "No app found to preview Excel files — install Google Sheets, Excel, or WPS Office.", Toast.LENGTH_LONG).show();
                     }
                 });
             } catch (Exception e) {

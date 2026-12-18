@@ -228,9 +228,10 @@ setupPageTracking();
 // fixed 140% zoom that spills off both edges of the screen.
 function computeFitWidthScale(page) {
   const baseViewport = page.getViewport({ scale: 1 });
-  const deviceWidthPx = (window.AndroidBridge && AndroidBridge.getViewportWidthDp)
+  let deviceWidthPx = (window.AndroidBridge && AndroidBridge.getViewportWidthDp)
     ? AndroidBridge.getViewportWidthDp()
     : document.documentElement.clientWidth;
+  if (!(deviceWidthPx > 32)) deviceWidthPx = window.screen.width;
   const availableWidth = deviceWidthPx - 32;
   const fit = availableWidth / baseViewport.width;
   // No MIN_SCALE floor here — MIN_SCALE is a limit for the user's manual

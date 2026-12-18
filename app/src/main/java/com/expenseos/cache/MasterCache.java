@@ -37,7 +37,7 @@ import java.util.concurrent.Executors;
  */
 public final class MasterCache {
 
-    private static final String FILE = "master_cache_v1.json";
+    private static final String FILE = "master_cache_v2.json";
     private static final String[] TYPES = {"EXPENSE", "INCOME"};
     private static MasterCache instance;
 
@@ -113,6 +113,7 @@ public final class MasterCache {
      */
     public void reloadNow() {
         Snap s = build();
+        if (s == null) return;           // keep the previous good snapshot
         synchronized (lock) {
             snap = s;
             writeFile(s);
@@ -161,6 +162,8 @@ public final class MasterCache {
                 Snap r = readFile();
                 if (r == null) {            // first run / corrupt file only
                     r = build();
+                    if (r == null)
+                        return new Snap();     // build failed: serve empty now, retry on the next call
                     writeFile(r);
                 }
                 snap = r;
@@ -202,8 +205,9 @@ public final class MasterCache {
                     list.add(new Field(cddd.getColKey(), cddd.getColName()));
                 s.fields.put(type, list);
             }
-        } catch (Exception ignored) {
-            // keep whatever was read; the next change event rebuilds it
+        } catch (Exception e) {
+            android.util.Log.e("MasterCache", "build failed", e);
+            return null;                 // never cache or persist a half-built snapshot
         }
         return s;
     }

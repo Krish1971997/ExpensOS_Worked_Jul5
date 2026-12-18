@@ -110,8 +110,8 @@ public class GenerateReportActivity extends AppCompatActivity {
         findViewById(R.id.filterSearch).setOnClickListener(v -> showSearchDialog());
         findViewById(R.id.filterPaymentType).setOnClickListener(v -> showPaymentTypeDialog());
 
-        findViewById(R.id.btnGenerateExcel).setOnClickListener(v -> showExcelOptionsSheet());
-        findViewById(R.id.btnGeneratePdf).setOnClickListener(v -> showPdfOptionsSheet());
+        findViewById(R.id.btnGenerateExcel).setOnClickListener(v -> previewExcel());
+        findViewById(R.id.btnGeneratePdf).setOnClickListener(v -> previewPdf(defaultReportTitle()));
         findViewById(R.id.btnGenerateEmail).setOnClickListener(v -> showEmailDialog());
 
         // Both types merged — a report can span income and expense, so the
@@ -491,7 +491,7 @@ public class GenerateReportActivity extends AppCompatActivity {
             try {
                 startActivity(intent);
             } catch (android.content.ActivityNotFoundException e) {
-                Toast.makeText(this, "No app found to open Excel files", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "No app found to preview Excel files — install Google Sheets, Excel, or WPS Office.", Toast.LENGTH_LONG).show();
             }
         } catch (Exception e) {
             Toast.makeText(this, "Couldn't generate preview: " + e.getMessage(), Toast.LENGTH_LONG).show();
@@ -805,10 +805,10 @@ public class GenerateReportActivity extends AppCompatActivity {
                 ReportGenerator.writePdf(txns, reportType, cashbookName, customTitle, out);
             }
 
-            Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", pdfFile);
-            Intent intent = new Intent(Intent.ACTION_VIEW);
-            intent.setDataAndType(uri, "application/pdf");
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent intent = new Intent(this, ReportPdfPreviewActivity.class);
+            intent.putExtra("pdfPath", pdfFile.getAbsolutePath());
+            intent.putExtra("suggestedFileName", "Report_" + reportType + "_" + System.currentTimeMillis() + ".pdf");
+            intent.putExtra("title", customTitle);
             startActivity(intent);
         } catch (Exception e) {
             Toast.makeText(this, "Couldn't generate preview: " + e.getMessage(), Toast.LENGTH_LONG).show();

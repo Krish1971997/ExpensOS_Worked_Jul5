@@ -35,7 +35,7 @@ import java.util.concurrent.TimeUnit;
  */
 public final class SuggestionCache {
 
-    private static final String FILE = "suggest_cache_v1.json";
+    private static final String FILE = "suggest_cache_v2.json";   // v1 files may hold an empty notes list
     private static final int MAX_NOTES = 5000;
     private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static SuggestionCache instance;
@@ -210,10 +210,10 @@ public final class SuggestionCache {
                 kwReloadQueued = false;
             }
             try {
+                ensureLoaded();                // never mark the cache loaded while notes are still empty
                 List<Kw> fresh = queryKeywords();
                 synchronized (lock) {
                     kws = fresh;
-                    loaded = true;
                 }
                 scheduleSave();
                 MasterCache.get(ctx).reloadNow();   // books / categories / payment types too
@@ -260,8 +260,11 @@ public final class SuggestionCache {
                     kws = queryKeywords();
                     replaceNotesLocked(queryNotes());
                     scheduleSave();
-                } catch (Exception ignored) {
+                } catch (Exception e) {
+                    android.util.Log.e("SuggestionCache", "first load failed", e);
                 }
+            } else if (noteMap.isEmpty()) {
+                io.execute(this::rebuildAllNow);     // a file without any notes can't be right: refresh in background
             }
             loaded = true;
         }
@@ -278,7 +281,8 @@ public final class SuggestionCache {
                 loaded = true;
             }
             scheduleSave();
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            android.util.Log.e("SuggestionCache", "rebuild failed", e);
         }
     }
 
@@ -332,7 +336,9 @@ public final class SuggestionCache {
             while (c.moveToNext()) {
                 Kw k = new Kw();
                 k.id = c.getInt(0);
-                k.keyword = c.isNull(1) ? "" : c.getString(1).trim().toLowerCase(Locale.ROOT);
+                // same as KeywordMappingDao.suggest(): lower-case only, blank keywords are ignored
+                String raw = c.isNull(1) ? "" : c.getString(1);
+                k.keyword = raw.trim().isEmpty() ? "" : raw.toLowerCase(Locale.ROOT);
                 k.type = c.getString(2);
                 k.catId = c.getInt(3);
                 k.catName = c.getString(4);

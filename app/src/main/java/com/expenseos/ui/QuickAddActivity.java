@@ -71,6 +71,7 @@ public class QuickAddActivity extends AppCompatActivity {
     private ArrayAdapter<String> suggestAdapter;
     private SuggestionCache.KeywordHit pendingHit;
     private boolean suppressSuggest;
+    private boolean masterRetried;             // empty category list -> rebuild the cache once
     private TextView tvKw;                     // "💡 Category ▸ Sub — tap to apply" chip
     private static final int REQ_SPEECH = 1002;
     private LinearLayout customContainer;      // per-type custom fields, same as the entry screen
@@ -96,6 +97,7 @@ public class QuickAddActivity extends AppCompatActivity {
         etAmount = findViewById(R.id.etQaAmount);
         etNote = findViewById(R.id.etQaNote);
         tvKw = findViewById(R.id.tvQaKwSuggestion);
+        SuggestionCache.get(this).invalidateKeywords();   // background refresh of keyword + master cache
         tvKw.setOnClickListener(v -> {
             if (pendingHit != null) applyHit(pendingHit);
             tvKw.setVisibility(View.GONE);
@@ -225,16 +227,19 @@ public class QuickAddActivity extends AppCompatActivity {
         if (bp < 0 || bp >= books.size()) return;
         MasterCache.Book book = books.get(bp);
         String type = isIncome() ? TYPE_INCOME : TYPE_EXPENSE;
-        cats = MasterCache.get(this).categories(type, book.id());
-        List<String> names = new ArrayList<>();
-        int sel = 0;
-        int wanted = prefs.getInt("cat_" + book.id() + "_" + type, -1);
-        for (int i = 0; i < cats.size(); i++) {
-            names.add(cats.get(i).name());
-            if (cats.get(i).id() == wanted) sel = i;
+        cats = new ArrayList<>();
+        cats.add(new MasterCache.Cat(0, "Select category"));      // no default: the user must choose
+        List<MasterCache.Cat> loaded = MasterCache.get(this).categories(type, book.id());
+        if (loaded.isEmpty() && !masterRetried) {     // an empty list can't be right: rebuild once from SQLite
+            masterRetried = true;
+            MasterCache.get(this).reloadNow();
+            loaded = MasterCache.get(this).categories(type, book.id());
         }
+        cats.addAll(loaded);
+        List<String> names = new ArrayList<>();
+        for (MasterCache.Cat c : cats) names.add(c.name());
         spCategory.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, names));
-        if (!cats.isEmpty()) spCategory.setSelection(sel);
+        spCategory.setSelection(0);
         reloadSubs();
     }
 
@@ -348,9 +353,13 @@ public class QuickAddActivity extends AppCompatActivity {
         }
         int bp = spBook.getSelectedItemPosition();
         int cp = spCategory.getSelectedItemPosition();
-        if (cats.isEmpty() || cp < 0 || cp >= cats.size()) {
+        if (cats.size() <= 1) {                       // only the "Select category" placeholder
             Toast.makeText(this, "No " + (isIncome() ? "income" : "expense")
                     + " category in this book yet — add one in the app first", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (cp <= 0 || cp >= cats.size()) {
+            Toast.makeText(this, "Please select a category", Toast.LENGTH_SHORT).show();
             return;
         }
         String pay = (String) spPayment.getSelectedItem();
@@ -407,10 +416,7 @@ public class QuickAddActivity extends AppCompatActivity {
             return;
         }
 
-        SharedPreferences.Editor ed = prefs.edit().putString("pay", pay)
-                .putInt("cat_" + book.id() + "_" + type.name(), cat.id());
-        if (subId > 0) ed.putInt("sub_" + cat.id(), subId);
-        ed.apply();
+        prefs.edit().putString("pay", pay).apply();
         Toast.makeText(this, "Saved ₹" + amount.toPlainString() + " → " + book.name(), Toast.LENGTH_SHORT).show();
         if (addAnother) {
             etAmount.setText("");
@@ -515,7 +521,7 @@ public class QuickAddActivity extends AppCompatActivity {
         pendingHit = hit;
         tvKw.setText("💡 " + hit.categoryName
                 + (hit.subCategoryName == null || hit.subCategoryName.isEmpty() ? "" : " ▸ " + hit.subCategoryName)
-                + " — tap to apply");
+                + " — tap to apply [" + hit.keyword + "]");   // TEMP debug: remove after checking
         tvKw.setVisibility(View.VISIBLE);
     }
 
