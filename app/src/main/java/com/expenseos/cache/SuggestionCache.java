@@ -125,6 +125,8 @@ public final class SuggestionCache {
         synchronized (lock) {
             Kw best = null;
             for (Kw k : kws) {
+                if (k.keyword.isEmpty() || !n.contains(k.keyword))
+                    continue;   // keyword must be inside the description
                 if (type != null && (k.type == null || !k.type.equalsIgnoreCase(type))) continue;
                 if (k.bookId > 0 && k.bookId != bookId) continue;   // another book's mapping
                 if (best == null

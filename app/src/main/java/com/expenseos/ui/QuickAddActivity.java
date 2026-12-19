@@ -97,7 +97,6 @@ public class QuickAddActivity extends AppCompatActivity {
         etAmount = findViewById(R.id.etQaAmount);
         etNote = findViewById(R.id.etQaNote);
         tvKw = findViewById(R.id.tvQaKwSuggestion);
-        SuggestionCache.get(this).invalidateKeywords();   // background refresh of keyword + master cache
         tvKw.setOnClickListener(v -> {
             if (pendingHit != null) applyHit(pendingHit);
             tvKw.setVisibility(View.GONE);
@@ -260,11 +259,9 @@ public class QuickAddActivity extends AppCompatActivity {
         }
         llSub.setVisibility(names.isEmpty() ? View.GONE : View.VISIBLE);
         spSub.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, names));
-        // keyword pick wins; otherwise the sub-category used last time for this category
-        int want = wantSubId > 0 ? wantSubId
-                : (cp >= 0 && cp < cats.size() ? prefs.getInt("sub_" + cats.get(cp).id(), 0) : 0);
-        if (want > 0) {
-            int i = subIds.indexOf(want);
+        // only a keyword suggestion pre-selects a sub-category; otherwise the user picks it
+        if (wantSubId > 0) {
+            int i = subIds.indexOf(wantSubId);
             if (i >= 0) spSub.setSelection(i);
         }
         wantSubId = 0;
@@ -520,8 +517,8 @@ public class QuickAddActivity extends AppCompatActivity {
         }
         pendingHit = hit;
         tvKw.setText("💡 " + hit.categoryName
-                + (hit.subCategoryName == null || hit.subCategoryName.isEmpty() ? "" : " ▸ " + hit.subCategoryName)
-                + " — tap to apply [" + hit.keyword + "]");   // TEMP debug: remove after checking
+                + (hit.subCategoryName == null || hit.subCategoryName.isEmpty() ? "" : " ▸ " + hit.subCategoryName));
+//                + " — tap to apply [" + hit.keyword + "]");   // TEMP debug: remove after checking
         tvKw.setVisibility(View.VISIBLE);
     }
 

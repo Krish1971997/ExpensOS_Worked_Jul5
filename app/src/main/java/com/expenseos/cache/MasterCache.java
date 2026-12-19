@@ -3,7 +3,6 @@ package com.expenseos.cache;
 import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
-import android.os.Build;
 
 import com.expenseos.dao.CashBookDao;
 import com.expenseos.dao.CategoryDao;
@@ -264,10 +263,7 @@ public final class MasterCache {
             byte[] b = new byte[16 * 1024];
             int r;
             while ((r = in.read(b)) > 0) buf.write(b, 0, r);
-            JSONObject root = null;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                root = new JSONObject(buf.toString(StandardCharsets.UTF_8));
-            }
+            JSONObject root = new JSONObject(buf.toString(StandardCharsets.UTF_8));
             if (root.optInt("v") != 1) return null;
 
             Snap s = new Snap();
