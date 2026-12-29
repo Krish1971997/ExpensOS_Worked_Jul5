@@ -183,7 +183,7 @@
                                     style="@style/FieldLabel"
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="Hours (H.MM)" />
+                                    android:text="Hours (decimal)" />
 
                                 <EditText
                                     android:id="@+id/etHours"
@@ -192,9 +192,9 @@
                                     android:layout_height="@dimen/input_height"
                                     android:background="@drawable/bg_glass_input"
                                     android:digits="0123456789.,"
-                                    android:hint="2.30"
+                                    android:hint="0.25"
                                     android:inputType="text"
-                                    android:maxLength="5" />
+                                    android:maxLength="7" />
 
                                 <TextView
                                     android:id="@+id/tvHoursHint"

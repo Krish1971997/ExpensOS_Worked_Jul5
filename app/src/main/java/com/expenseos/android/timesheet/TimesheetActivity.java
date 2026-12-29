@@ -39,7 +39,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class TimesheetActivity extends AppCompatActivity {
@@ -73,6 +72,7 @@ public class TimesheetActivity extends AppCompatActivity {
     private CheckBox cbShowDone;
     private MaterialButton btnDate, btnSave;
     private EditText etHours, etDesc;
+    private HoursField hoursField;
     private TextView tvHoursHint, tvAttNet, tvAttInfo, tvTsTotal, tvTsInfo;
     private LinearLayout llEntries;
     private JSONArray lastRows = new JSONArray();   // saved entries of the loaded date (for Copy)
@@ -137,17 +137,7 @@ public class TimesheetActivity extends AppCompatActivity {
             loadDay();
         }));
         btnSave.setOnClickListener(v -> saveNew());
-        etHours.addTextChangedListener(new TextWatcher() {
-            public void beforeTextChanged(CharSequence s, int a, int b2, int c) {
-            }
-
-            public void onTextChanged(CharSequence s, int a, int b2, int c) {
-            }
-
-            public void afterTextChanged(Editable e) {
-                updateHint(e.toString());
-            }
-        });
+        hoursField = new HoursField(etHours, this::updateHint);
 
         loadInitial();
     }
@@ -355,7 +345,8 @@ public class TimesheetActivity extends AppCompatActivity {
         final int tid = selId(spTask);
         final int act = selId(spActivity);
         final String desc = etDesc.getText().toString().trim();
-        final int min = parseMinutes(etHours.getText().toString());
+        hoursField.normalize();
+        final int min = hoursField.get();
         final String iso = dateIso;
 
         if (pid == 0 || tid == 0 || desc.isEmpty()) {
@@ -363,7 +354,7 @@ public class TimesheetActivity extends AppCompatActivity {
             return;
         }
         if (min < 0) {
-            toast("Enter hours as H.MM, minutes 00-59 (example 2.30 = 2h 30m)");
+            toast("Type decimal hours, example 0.25 = 15 min, 0.5 = 30 min, 1.5 = 1h 30m");
             return;
         }
         btnSave.setEnabled(false);
@@ -371,7 +362,7 @@ public class TimesheetActivity extends AppCompatActivity {
                         iso, toOdooHours(min), desc),
                 id -> {
                     toast("Timesheet saved (" + fmtHM(min) + " Hrs). Odoo id = " + id);
-                    etHours.setText("");
+                    hoursField.clear();
                     etDesc.setText("");
                     loadDay();
                 },
@@ -400,7 +391,8 @@ public class TimesheetActivity extends AppCompatActivity {
             editDate[0] = iso;
             btnEdDate.setText(isoToDmy(iso));
         }));
-        etEdHours.setText(fmtHM(decToMin(r.optDouble("hours"))));
+        final HoursField edHours = new HoursField(etEdHours, () -> { });
+        edHours.set(decToMin(r.optDouble("hours")));   // shown as H.MM
         etEdDesc.setText(r.optString("description"));
 
         fill(spEdActivity, activities, "-- None --");
@@ -432,7 +424,8 @@ public class TimesheetActivity extends AppCompatActivity {
 
         // Own click listener so the dialog stays open when validation fails
         dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(x -> {
-            final int min = parseMinutes(etEdHours.getText().toString());
+            edHours.normalize();
+            final int min = edHours.get();
             final int taskId = selId(spEdTask);
             final int actId = selId(spEdActivity);
             final String desc = etEdDesc.getText().toString().trim();
@@ -440,7 +433,7 @@ public class TimesheetActivity extends AppCompatActivity {
             final String date = editDate[0];
 
             if (min < 0) {
-                etEdHours.setError("H.MM, minutes 00-59 (2.30 = 2h 30m)");
+                etEdHours.setError("Type decimal hours, example 0.25 = 15 min, 0.5 = 30 min");
                 return;
             }
             if (taskId == 0) {
@@ -508,18 +501,18 @@ public class TimesheetActivity extends AppCompatActivity {
         btnDate.setText(isoToDmy(dateIso));
     }
 
-    private void updateHint(String s) {
-        if (s.trim().isEmpty()) {
+    private void updateHint() {
+        if (etHours.getText().toString().trim().isEmpty()) {
             tvHoursHint.setText("");
             return;
         }
-        int m = parseMinutes(s);
-        if (m >= 0) {
-            tvHoursHint.setTextColor(0xFF555555);
-            tvHoursHint.setText("= " + (m / 60) + "h " + String.format(Locale.US, "%02d", m % 60) + "m");
+        int m = hoursField.get();
+        if (m > 0) {
+            tvHoursHint.setTextColor(0xFF2E7D32);
+            tvHoursHint.setText("= " + fmtHM(m) + " Hrs (" + m + " min)");
         } else {
             tvHoursHint.setTextColor(0xFF9B1C1C);
-            tvHoursHint.setText("Use H.MM, minutes 00-59");
+            tvHoursHint.setText("Type decimal hours, example 0.25 = 15 min, 0.5 = 30 min, 1.5 = 1h 30m");
         }
     }
 
@@ -546,24 +539,82 @@ public class TimesheetActivity extends AppCompatActivity {
         return iso.substring(8, 10) + "/" + iso.substring(5, 7) + "/" + iso.substring(0, 4);
     }
 
-    private static final Pattern HM = Pattern.compile("^(\\d{1,2})(?:\\.(\\d{1,2}))?$");
+    // Up to 2 digits of hours and up to 4 decimals (the fraction may be .00 to .99)
+    private static final Pattern DEC = Pattern.compile("^(\\d{1,2}(\\.\\d{0,4})?|\\.\\d{1,4})$");
 
     /**
-     * "2.30" / "2.3" / "2" -> total minutes, or -1 when invalid.
+     * Typed decimal hours ("0.25", "1.5", ".5") -> total minutes, or -1 when invalid.
      */
     private static int parseMinutes(String s) {
-        Matcher m = HM.matcher(s.trim().replace(',', '.'));
-        if (!m.matches()) return -1;
-        int h = Integer.parseInt(m.group(1));
-        int mm = 0;
-        if (m.group(2) != null) {
-            String g = m.group(2);
-            if (g.length() == 1) g += "0";    // "2.3" means 2.30
-            mm = Integer.parseInt(g);
+        s = s.trim().replace(',', '.');
+        if (!DEC.matcher(s).matches()) return -1;
+        int total = (int) Math.round(Double.parseDouble(s) * 60);
+        return total > 0 ? total : -1;
+    }
+
+    /**
+     * Hours field: the user types decimal hours (0.25); when the field loses focus
+     * (or on save) the text is converted to H.MM (0.15). Untouched values are kept as they are.
+     */
+    private static final class HoursField {
+        private final EditText et;
+        private final Runnable onChange;
+        private int minutes = -1;      // minutes of the text shown, valid while not touched
+        private boolean touched;       // typed text that is not converted yet
+        private boolean internal;      // true while the text is set by code
+
+        HoursField(EditText et, Runnable onChange) {
+            this.et = et;
+            this.onChange = onChange;
+            et.addTextChangedListener(new TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+                @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+                @Override public void afterTextChanged(Editable e) {
+                    if (internal) return;
+                    touched = true;
+                    HoursField.this.onChange.run();
+                }
+            });
+            et.setOnFocusChangeListener((v, hasFocus) -> {
+                if (hasFocus) {
+                    et.post(et::selectAll);
+                } else {
+                    normalize();
+                    HoursField.this.onChange.run();
+                }
+            });
         }
-        if (mm > 59) return -1;
-        int total = h * 60 + mm;
-        return total <= 0 ? -1 : total;
+
+        /** Shows the given minutes as H.MM. */
+        void set(int totalMin) {
+            internal = true;
+            et.setText(fmtHM(totalMin));
+            internal = false;
+            minutes = totalMin;
+            touched = false;
+        }
+
+        void clear() {
+            internal = true;
+            et.setText("");
+            internal = false;
+            minutes = -1;
+            touched = false;
+            onChange.run();
+        }
+
+        /** Converts typed decimal hours (0.25) to the H.MM text (0.15). Invalid text stays as typed. */
+        void normalize() {
+            if (!touched) return;
+            int m = parseMinutes(et.getText().toString());
+            if (m > 0) set(m);
+        }
+
+        /** Minutes right now, -1 when empty or invalid. */
+        int get() {
+            if (!touched && minutes > 0) return minutes;
+            return parseMinutes(et.getText().toString());
+        }
     }
 
     /**
