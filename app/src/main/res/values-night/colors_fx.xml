@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FX DESIGN TOKENS — DARK parity (same keys as values/colors_fx.xml). -->
+<resources>
+    <color name="fx_glow_core">#5993C5FD</color>
+    <color name="fx_glow_edge">#00000000</color>
+
+    <color name="fx_bento_top">#CC1B2536</color>
+    <color name="fx_bento_bottom">#99121A28</color>
+
+    <color name="fx_accent_start">#2B2350</color>
+    <color name="fx_accent_end">#161B30</color>
+    <color name="fx_accent_stroke">#4C3F86</color>
+    <color name="fx_accent_icon_bg">#3A2F6B</color>
+
+    <color name="fx_hero_pill_bg">#33FFFFFF</color>
+    <color name="fx_hero_pill_stroke">#40FFFFFF</color>
+    <color name="fx_hero_pill_text">#CFE0FF</color>
+
+    <color name="fx_delta_up">#34D399</color>
+    <color name="fx_delta_down">#FB7185</color>
+</resources>

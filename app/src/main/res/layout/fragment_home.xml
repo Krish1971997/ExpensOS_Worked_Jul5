@@ -19,113 +19,144 @@
             android:orientation="vertical"
             app:layout_scrollFlags="scroll">
 
-            <!-- ═══════════ HERO BALANCE CARD ═══════════ -->
-            <androidx.cardview.widget.CardView
+            <!-- ═══════════ 3D HERO CARD (Hero3DContainer folds it back on scroll) ═══════════ -->
+            <com.expenseos.ui.fx.Hero3DContainer
+                android:id="@+id/hero3d"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginHorizontal="@dimen/screen_padding"
                 android:layout_marginTop="@dimen/space_3"
-                android:layout_marginBottom="@dimen/space_4"
-                app:cardBackgroundColor="@android:color/transparent"
-                app:cardCornerRadius="@dimen/radius_xl"
-                app:cardElevation="0dp">
+                android:layout_marginBottom="@dimen/space_4">
 
-                <LinearLayout
+                <FrameLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:background="@drawable/bg_card_hero"
-                    android:orientation="vertical"
-                    android:padding="@dimen/space_5">
+                    android:clipToOutline="true"
+                    android:outlineProvider="background">
 
-                    <TextView
-                        style="@style/Text.HeroLabel"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Net balance" />
-
-                    <TextView
-                        android:id="@+id/tv_net_balance"
-                        style="@style/Text.HeroAmount"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="@dimen/space_1"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text="₹0.00"
-                        android:textSize="@dimen/type_display" />
-
+                    <!-- aurora glow that breathes under the glass -->
                     <View
-                        android:layout_width="match_parent"
-                        android:layout_height="1dp"
-                        android:layout_marginTop="@dimen/space_4"
-                        android:background="@color/hero_divider" />
+                        android:id="@+id/hero_glow"
+                        android:layout_width="230dp"
+                        android:layout_height="230dp"
+                        android:layout_gravity="top|end"
+                        android:layout_marginTop="-78dp"
+                        android:layout_marginEnd="-64dp"
+                        android:background="@drawable/hero_glow" />
 
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="@dimen/space_4"
-                        android:orientation="horizontal">
+                        android:orientation="vertical"
+                        android:padding="@dimen/space_5">
 
                         <LinearLayout
-                            android:layout_width="0dp"
+                            android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:orientation="vertical">
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
 
                             <TextView
+                                android:id="@+id/tv_hero_label"
                                 style="@style/Text.HeroLabel"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="Net balance" />
+
+                            <TextView
+                                style="@style/Hero.Pill"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:text="Total income" />
-
-                            <TextView
-                                android:id="@+id/tv_total_income"
-                                style="@style/Text.Amount"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="2dp"
-                                android:ellipsize="end"
-                                android:maxLines="1"
-                                android:text="₹0.00"
-                                android:textColor="@color/hero_income"
-                                android:textSize="@dimen/type_title" />
+                                android:text="LIVE" />
                         </LinearLayout>
 
+                        <com.expenseos.ui.fx.KineticTextView
+                            android:id="@+id/tv_net_balance"
+                            style="@style/Text.HeroAmount"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="@dimen/space_1"
+                            android:ellipsize="end"
+                            android:maxLines="1"
+                            android:text="₹0.00"
+                            android:textSize="@dimen/type_display" />
+
                         <View
-                            android:layout_width="1dp"
-                            android:layout_height="match_parent"
-                            android:layout_marginHorizontal="@dimen/space_3"
+                            android:layout_width="match_parent"
+                            android:layout_height="1dp"
+                            android:layout_marginTop="@dimen/space_4"
                             android:background="@color/hero_divider" />
 
                         <LinearLayout
-                            android:layout_width="0dp"
+                            android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:orientation="vertical">
+                            android:layout_marginTop="@dimen/space_4"
+                            android:baselineAligned="false"
+                            android:orientation="horizontal">
 
-                            <TextView
-                                style="@style/Text.HeroLabel"
-                                android:layout_width="wrap_content"
+                            <LinearLayout
+                                android:layout_width="0dp"
                                 android:layout_height="wrap_content"
-                                android:text="Total expenses" />
+                                android:layout_weight="1"
+                                android:orientation="vertical">
 
-                            <TextView
-                                android:id="@+id/tv_total_expense"
-                                style="@style/Text.Amount"
-                                android:layout_width="match_parent"
+                                <TextView
+                                    style="@style/Text.HeroLabel"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="Total income" />
+
+                                <com.expenseos.ui.fx.KineticTextView
+                                    android:id="@+id/tv_total_income"
+                                    style="@style/Text.Amount"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:ellipsize="end"
+                                    android:maxLines="1"
+                                    android:text="₹0.00"
+                                    android:textColor="@color/hero_income"
+                                    android:textSize="@dimen/type_title" />
+                            </LinearLayout>
+
+                            <View
+                                android:layout_width="1dp"
+                                android:layout_height="match_parent"
+                                android:layout_marginHorizontal="@dimen/space_3"
+                                android:background="@color/hero_divider" />
+
+                            <LinearLayout
+                                android:layout_width="0dp"
                                 android:layout_height="wrap_content"
-                                android:layout_marginTop="2dp"
-                                android:ellipsize="end"
-                                android:maxLines="1"
-                                android:text="₹0.00"
-                                android:textColor="@color/hero_expense"
-                                android:textSize="@dimen/type_title" />
+                                android:layout_weight="1"
+                                android:orientation="vertical">
+
+                                <TextView
+                                    style="@style/Text.HeroLabel"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="Total expenses" />
+
+                                <com.expenseos.ui.fx.KineticTextView
+                                    android:id="@+id/tv_total_expense"
+                                    style="@style/Text.Amount"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:ellipsize="end"
+                                    android:maxLines="1"
+                                    android:text="₹0.00"
+                                    android:textColor="@color/hero_expense"
+                                    android:textSize="@dimen/type_title" />
+                            </LinearLayout>
                         </LinearLayout>
                     </LinearLayout>
-                </LinearLayout>
-            </androidx.cardview.widget.CardView>
+                </FrameLayout>
+            </com.expenseos.ui.fx.Hero3DContainer>
 
-            <!-- Spending forecast (filled from HomeFragment.updateForecast) -->
+                        <!-- Spending forecast (filled from HomeFragment.updateForecast) -->
             <LinearLayout
                 android:id="@+id/llHomeForecast"
                 android:layout_width="match_parent"
@@ -219,116 +250,135 @@
                 </LinearLayout>
             </HorizontalScrollView>
 
-            <!-- ═══════════ QUICK ACTIONS ═══════════ -->
+            <!-- ═══════════ BENTO GRID (2:1 tiles + pill row) ═══════════ -->
             <LinearLayout
+                android:id="@+id/bentoGrid"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginHorizontal="@dimen/screen_padding"
                 android:layout_marginBottom="@dimen/space_3"
-                android:orientation="horizontal">
+                android:orientation="vertical">
 
                 <LinearLayout
-                    android:id="@+id/rowViewReports"
-                    android:layout_width="0dp"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="@dimen/space_2"
-                    android:layout_weight="1"
-                    android:background="@drawable/selector_card"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingHorizontal="@dimen/space_2"
-                    android:paddingVertical="6dp">
+                    android:baselineAligned="false"
+                    android:orientation="horizontal">
 
-                    <FrameLayout
-                        android:layout_width="26dp"
-                        android:layout_height="26dp"
-                        android:background="@drawable/bg_icon_tile_primary">
+                    <!-- wide tile: Reports -->
+                    <LinearLayout
+                        android:id="@+id/rowViewReports"
+                        style="@style/Bento.Tile"
+                        android:layout_width="0dp"
+                        android:layout_height="108dp"
+                        android:layout_marginEnd="@dimen/space_2"
+                        android:layout_weight="2">
 
-                        <ImageView
-                            android:layout_width="14dp"
-                            android:layout_height="14dp"
-                            android:layout_gravity="center"
-                            android:contentDescription="@null"
-                            android:src="@drawable/ic_reports"
-                            app:tint="@color/primary" />
-                    </FrameLayout>
+                        <FrameLayout
+                            android:layout_width="34dp"
+                            android:layout_height="34dp"
+                            android:background="@drawable/bg_icon_tile_primary">
 
-                    <TextView
-                        style="@style/Text.SectionTitle"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="6dp"
-                        android:textSize="13sp"
-                        android:text="Reports" />
+                            <ImageView
+                                android:layout_width="17dp"
+                                android:layout_height="17dp"
+                                android:layout_gravity="center"
+                                android:contentDescription="@null"
+                                android:src="@drawable/ic_reports"
+                                app:tint="@color/primary" />
+                        </FrameLayout>
+
+                        <View
+                            android:layout_width="1dp"
+                            android:layout_height="0dp"
+                            android:layout_weight="1" />
+
+                        <TextView
+                            style="@style/Text.BentoLabel"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Reports" />
+
+                        <TextView
+                            style="@style/Text.BentoCaption"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Monthly ledger" />
+                    </LinearLayout>
+
+                    <!-- accent tile: Stats -->
+                    <LinearLayout
+                        android:id="@+id/rowStats"
+                        style="@style/Bento.Tile.Accent"
+                        android:layout_width="0dp"
+                        android:layout_height="108dp"
+                        android:layout_weight="1">
+
+                        <FrameLayout
+                            android:layout_width="34dp"
+                            android:layout_height="34dp"
+                            android:background="@drawable/bg_bento_icon_accent">
+
+                            <ImageView
+                                android:layout_width="17dp"
+                                android:layout_height="17dp"
+                                android:layout_gravity="center"
+                                android:contentDescription="@null"
+                                android:src="@drawable/ic_stats"
+                                app:tint="@color/accent" />
+                        </FrameLayout>
+
+                        <View
+                            android:layout_width="1dp"
+                            android:layout_height="0dp"
+                            android:layout_weight="1" />
+
+                        <TextView
+                            style="@style/Text.BentoLabel"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Stats" />
+
+                        <TextView
+                            style="@style/Text.BentoCaption"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Charts" />
+                    </LinearLayout>
                 </LinearLayout>
 
+                <!-- pill row: cloud -->
                 <LinearLayout
-                    android:id="@+id/rowStats"
-                    android:layout_width="0dp"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:background="@drawable/selector_card"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingHorizontal="@dimen/space_2"
-                    android:paddingVertical="6dp">
+                    android:layout_marginTop="@dimen/space_2"
+                    android:baselineAligned="false"
+                    android:orientation="horizontal">
 
-                    <FrameLayout
-                        android:layout_width="26dp"
-                        android:layout_height="26dp"
-                        android:background="@drawable/bg_icon_tile_accent">
+                    <Button
+                        android:id="@+id/btn_sync_cloud"
+                        style="@style/Bento.Pill"
+                        android:layout_width="0dp"
+                        android:layout_height="52dp"
+                        android:layout_marginEnd="@dimen/space_2"
+                        android:layout_weight="1"
+                        android:text="↑ Sync to Cloud"
+                        android:textSize="@dimen/type_body_sm" />
 
-                        <ImageView
-                            android:layout_width="14dp"
-                            android:layout_height="14dp"
-                            android:layout_gravity="center"
-                            android:contentDescription="@null"
-                            android:src="@drawable/ic_stats" />
-                    </FrameLayout>
-
-                    <TextView
-                        style="@style/Text.SectionTitle"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="6dp"
-                        android:textSize="13sp"
-                        android:text="Stats" />
+                    <Button
+                        android:id="@+id/btn_fetch_cloud"
+                        style="@style/Bento.Pill"
+                        android:layout_width="0dp"
+                        android:layout_height="52dp"
+                        android:layout_weight="1"
+                        android:text="↓ Fetch from Cloud"
+                        android:textSize="@dimen/type_body_sm" />
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- ═══════════ CLOUD SYNC ═══════════ -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginHorizontal="@dimen/screen_padding"
-                android:layout_marginBottom="@dimen/space_3"
-                android:orientation="horizontal">
-
-                <Button
-                    android:id="@+id/btn_sync_cloud"
-                    style="@style/BtnOutline"
-                    android:layout_width="0dp"
-                    android:layout_height="30dp"
-                    android:layout_marginEnd="@dimen/space_2"
-                    android:layout_weight="1"
-                    android:text="↑ Sync to Cloud"
-                    android:textSize="@dimen/type_body_sm" />
-
-                <Button
-                    android:id="@+id/btn_fetch_cloud"
-                    style="@style/BtnOutline"
-                    android:layout_width="0dp"
-                    android:layout_height="30dp"
-                    android:layout_weight="1"
-                    android:text="↓ Fetch from Cloud"
-                    android:textSize="@dimen/type_body_sm" />
-            </LinearLayout>
-
-            <!-- ═══════════ COUNT + SORT ═══════════ -->
+                        <!-- ═══════════ COUNT + SORT ═══════════ -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
