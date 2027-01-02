@@ -15,6 +15,14 @@ public class SmsReaderService {
     /**
      * Reads the SMS inbox, parses transaction messages, upserts into passbook_entries. Returns count found.
      */
+
+    /**
+     * Start of the passbook window: one month before now.
+     */
+    public static long cutoffMillis() {
+        return java.time.ZonedDateTime.now().minusMonths(1).toInstant().toEpochMilli();
+    }
+
     public static int scanInboxAndStore(Context ctx) {
         Uri uri = Uri.parse("content://sms/inbox");
         String[] projection = {"_id", "address", "body", "date"};
@@ -22,7 +30,8 @@ public class SmsReaderService {
         int found = 0;
         SQLiteDatabase local = LocalDB.getInstance(ctx).getWritableDatabase();
 
-        try (Cursor c = ctx.getContentResolver().query(uri, projection, null, null, "date DESC")) {
+        try (Cursor c = ctx.getContentResolver().query(uri, projection, "date >= ?",
+                new String[]{String.valueOf(cutoffMillis())}, "date DESC")) {
             if (c == null) return 0;
 
             java.util.Map<String, String> cardMap = new java.util.HashMap<>();
@@ -67,6 +76,8 @@ public class SmsReaderService {
                         if (best != null) entry.setPaymentType(best);
                     }
 
+                    entry.setSmsId(resolveKey(local, entry));
+
                     ContentValues cv = new ContentValues();
                     cv.put("sms_id", entry.getSmsId());
                     cv.put("type", entry.getType());
@@ -95,5 +106,20 @@ public class SmsReaderService {
             }
             return found;
         }
+    }
+
+    /**
+     * Returns the SMS id, or a stable negative key when that id already belongs to a different message.
+     */
+    private static long resolveKey(SQLiteDatabase db, PassbookEntry e) {
+        try (Cursor c = db.rawQuery("SELECT raw_body FROM passbook_entries WHERE sms_id=?",
+                new String[]{String.valueOf(e.getSmsId())})) {
+            if (!c.moveToFirst()) return e.getSmsId();
+            String stored = PassbookVault.dec(c.getString(0));
+            if (stored == null || stored.equals(e.getRawBody())) return e.getSmsId();
+        }
+        java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+        crc.update(e.getRawBody().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        return -((crc.getValue() & 0x7fffffffL) + 1);
     }
 }

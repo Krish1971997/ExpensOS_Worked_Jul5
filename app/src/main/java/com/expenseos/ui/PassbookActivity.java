@@ -78,8 +78,8 @@ public class PassbookActivity extends AppCompatActivity {
     private void scanSms() {
         Toast.makeText(this, "Reading SMS…", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
-            int found = SmsReaderService.scanInboxAndStore(this);
             CloudLock.unlockLocal(this);                                                     // offline key (first call ~0.5 s)
+            int found = SmsReaderService.scanInboxAndStore(this);
             PassbookVault.encryptPending(LocalDB.getInstance(this).getWritableDatabase());   // encrypt what the scan just stored
             runOnUiThread(() -> {
                 Toast.makeText(this, found + " transaction SMS found", Toast.LENGTH_SHORT).show();
@@ -94,7 +94,8 @@ public class PassbookActivity extends AppCompatActivity {
         SQLiteDatabase db = LocalDB.getInstance(this).getReadableDatabase();
         try (Cursor c = db.rawQuery(
                 "SELECT sms_id, type, amount, sender, raw_body, remark, timestamp_millis, copied, payment_type " +
-                        "FROM passbook_entries WHERE copied=0 ORDER BY timestamp_millis DESC", null)) {
+                        "FROM passbook_entries WHERE copied=0 AND timestamp_millis >= ? ORDER BY timestamp_millis DESC",
+                new String[]{String.valueOf(SmsReaderService.cutoffMillis())})) {
             while (c.moveToNext()) {
                 String amt = PassbookVault.dec(c.getString(2));     // decrypted only here, for display
                 if (amt == null) {                                  // encrypted, but this phone has no key yet

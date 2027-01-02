@@ -38,6 +38,16 @@ public class SmsDateTimeParser {
             Pattern.compile("\\bon\\s+(\\d{2}/\\d{2}/(?:\\d{4}|\\d{2}))\\b");
 
     public static LocalDateTime extractDateTime(String body, long smsReceivedMillis) {
+        LocalDateTime parsed = parseDateTime(body, smsReceivedMillis);
+        // Some banks print next year's number in late December (e.g. 29Dec27 for 29 Dec 2026).
+        // A transaction cannot be later than the SMS that reports it, so step back one year.
+        if (parsed.isAfter(receivedAt(smsReceivedMillis).plusDays(2))) {
+            return parsed.minusYears(1);
+        }
+        return parsed;
+    }
+
+    private static LocalDateTime parseDateTime(String body, long smsReceivedMillis) {
         if (body == null) return receivedAt(smsReceivedMillis);
 
         Matcher m1 = PAT_COMPACT_DATETIME.matcher(body);
