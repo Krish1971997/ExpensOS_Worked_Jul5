@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ══════════════════════════════════════════════════════════
+     FX DESIGN TOKENS — additive only (LIGHT).
+     Existing keys in colors.xml are untouched; these names are new.
+     ══════════════════════════════════════════════════════════ -->
+<resources>
+    <!-- hero 3D glow -->
+    <color name="fx_glow_core">#8CFFFFFF</color>
+    <color name="fx_glow_edge">#00FFFFFF</color>
+
+    <!-- bento tiles -->
+    <color name="fx_bento_top">#D9FFFFFF</color>
+    <color name="fx_bento_bottom">#99FFFFFF</color>
+
+    <!-- bento accent tile (violet wash) -->
+    <color name="fx_accent_start">#EDE9FE</color>
+    <color name="fx_accent_end">#F8F7FF</color>
+    <color name="fx_accent_stroke">#C4B5FD</color>
+    <color name="fx_accent_icon_bg">#DDD6FE</color>
+
+    <!-- hero live pill -->
+    <color name="fx_hero_pill_bg">#33FFFFFF</color>
+    <color name="fx_hero_pill_stroke">#4DFFFFFF</color>
+    <color name="fx_hero_pill_text">#DCE9FF</color>
+
+    <!-- kinetic number highlight -->
+    <color name="fx_delta_up">#34D399</color>
+    <color name="fx_delta_down">#FB7185</color>
+</resources>

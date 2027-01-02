@@ -128,6 +128,34 @@ public class HomeFragment extends Fragment {
             loadTransactions();
         });
 
+        // ══════════════ FX LAYER: 3D hero · bento · scroll motion · kinetic text ══════════════
+        com.expenseos.ui.fx.Hero3DContainer hero3d = root.findViewById(R.id.hero3d);
+        com.google.android.material.appbar.AppBarLayout fxAppBar = root.findViewById(R.id.appBarLayout);
+        if (hero3d != null) {
+            hero3d.bindGlow(root.findViewById(R.id.hero_glow));
+            hero3d.entrance(60L);
+            final com.expenseos.ui.fx.Hero3DContainer h3 = hero3d;
+            final com.google.android.material.appbar.AppBarLayout ab = fxAppBar;
+            if (ab != null) {
+                hero3d.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        com.expenseos.ui.fx.ScrollFx.heroDepth(ab, h3);
+                    }
+                }, 760L);
+            }
+        }
+        com.expenseos.ui.fx.KineticText.kineticIn((TextView) root.findViewById(R.id.tv_hero_label), 240L);
+        View fxReports = root.findViewById(R.id.rowViewReports);
+        View fxStats = root.findViewById(R.id.rowStats);
+        com.expenseos.ui.fx.Motion.popInSequence(200L, 85L, fxReports, fxStats);
+        com.expenseos.ui.fx.Motion.press(fxReports, 0.975f, false);
+        com.expenseos.ui.fx.Motion.press(fxStats, 0.975f, false);
+        com.expenseos.ui.fx.Motion.press(root.findViewById(R.id.btn_sync_cloud), 0.97f, false);
+        com.expenseos.ui.fx.Motion.press(root.findViewById(R.id.btn_fetch_cloud), 0.97f, false);
+        com.expenseos.ui.fx.ScrollFx.listReveal(rvTransactions);
+        com.expenseos.ui.fx.ScrollFx.pressItems(rvTransactions);
+
         LinearLayoutManager layoutManager = new LinearLayoutManager(getContext());
         rvTransactions.setLayoutManager(layoutManager);
 
@@ -321,9 +349,10 @@ public class HomeFragment extends Fragment {
 
             ui.post(() -> {                      // ── main: UI mattum ──
                 if (!isAdded() || seq != loadSeq) return;   // stale result skip
-                com.expenseos.util.UiUtils.animateAmount(tvTotalIncome, fInc);
-                com.expenseos.util.UiUtils.animateAmount(tvTotalExpense, fExp);
-                com.expenseos.util.UiUtils.animateAmount(tvNetBalance, fInc.subtract(fExp));
+                // KineticTextView rolls these digits itself (motion-safe: plain setText when reduce-motion is on)
+                tvTotalIncome.setText(fxMoney(fInc));
+                tvTotalExpense.setText(fxMoney(fExp));
+                tvNetBalance.setText(fxMoney(fInc.subtract(fExp)));
 
                 transactions.clear();
                 transactions.addAll(all);
@@ -912,6 +941,12 @@ public class HomeFragment extends Fragment {
     @Override
     public void onDestroyView() {
         ui.removeCallbacks(searchRun);
+        if (tvNetBalance != null) {
+            tvNetBalance.animate().cancel();
+            if (tvNetBalance instanceof com.expenseos.ui.fx.KineticTextView) {
+                ((com.expenseos.ui.fx.KineticTextView) tvNetBalance).stopRoll();
+            }
+        }
         super.onDestroyView();
     }
 
@@ -920,4 +955,11 @@ public class HomeFragment extends Fragment {
         io.shutdownNow();
         super.onDestroy();
     }
+
+    /** Formats a hero amount exactly like UiUtils.animateAmount did: "₹" + #,##0.00. */
+    private static String fxMoney(BigDecimal v) {
+        if (v == null) v = BigDecimal.ZERO;
+        return "₹" + new java.text.DecimalFormat("#,##0.00").format(v);
+    }
+
 }
